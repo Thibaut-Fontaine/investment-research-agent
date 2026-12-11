@@ -52,13 +52,16 @@ def _lexical_stmt(user: User, query: str, filters: SearchFilters) -> Select:
         .add_columns(rank.label("lexical_rank"))
         .where(func.to_tsvector("english", Chunk.content).op("@@")(tsquery))
     )
-    return _apply_filters(stmt, filters)
+    # Rank fusion needs a deterministic best-first order; without it .limit()
+    # returns heap order and RRF ranks are arbitrary.
+    return _apply_filters(stmt, filters).order_by(rank.desc(), Chunk.id)
 
 
 def _dense_stmt(user: User, query_vector: list[float], filters: SearchFilters) -> Select:
     distance = Chunk.embedding.cosine_distance(query_vector).label("distance")
     stmt = _base_stmt(user).where(Chunk.embedding.is_not(None)).add_columns(distance)
-    return _apply_filters(stmt, filters)
+    # Nearest-first, with a stable tie-breaker so repeated runs agree.
+    return _apply_filters(stmt, filters).order_by(distance.asc(), Chunk.id)
 
 
 def hybrid_search(
