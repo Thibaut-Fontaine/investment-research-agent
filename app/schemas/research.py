@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.db.models import DocumentType
 
@@ -162,6 +162,14 @@ class FactCandidate(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     table_caption: str | None = None
     verified: bool = False
+
+    @field_validator("unit")
+    @classmethod
+    def _canonical_unit(cls, value: str | None) -> str | None:
+        """Normalize spelling at construction so every comparison sees one token."""
+        from app.tools.financial import normalize_unit
+
+        return normalize_unit(value)
 
 
 class ComparePeriodsOutput(BaseModel):

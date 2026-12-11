@@ -248,7 +248,13 @@ def detect_unit(text: str) -> tuple[str | None, str | None]:
             currency = code
             break
     unit = None
-    if re.search(r"\b(tco2e|tco2|co2e)\b", lowered):
+    # Kilo/mega tonnes must be tested before plain tonnes: "ktCO2e" does not
+    # match a word-bounded "tco2e", but the order keeps the intent explicit.
+    if re.search(r"\b(mtco2e?|megatonnes?|megatons?)\b", lowered):
+        unit = "MtCO2e"
+    elif re.search(r"\b(ktco2e?|kilotonnes?|kilotons?)\b", lowered):
+        unit = "ktCO2e"
+    elif re.search(r"\b(tco2e|tco2|co2e)\b", lowered):
         unit = "tCO2e"
     elif re.search(r"\b(bn|billion|billions)\b", lowered):
         unit = "billion"
@@ -259,6 +265,148 @@ def detect_unit(text: str) -> tuple[str | None, str | None]:
     elif "%" in text or re.search(r"\bpercent|percentage\b", lowered):
         unit = "percent"
     return unit, currency
+
+
+# ---------------------------------------------------------------------------
+# Unit normalization and common-base canonicalization
+# ---------------------------------------------------------------------------
+
+#: Spelling variants that reach the pipeline, mapped to one canonical token.
+UNIT_ALIASES: dict[str, str] = {
+    "%": "percent",
+    "pct": "percent",
+    "percentage": "percent",
+    "percent": "percent",
+    "m": "million",
+    "mn": "million",
+    "million": "million",
+    "millions": "million",
+    "bn": "billion",
+    "billion": "billion",
+    "billions": "billion",
+    "k": "thousand",
+    "thousand": "thousand",
+    "thousands": "thousand",
+    "tco2e": "tCO2e",
+    "tco2": "tCO2e",
+    "ktco2e": "ktCO2e",
+    "kt": "ktCO2e",
+    "mtco2e": "MtCO2e",
+}
+
+#: A missing unit is not a dimension; it takes the metric's default scale.
+_ABSENT_UNITS = frozenset({"", "-", "—", "–", "n.a.", "na", "n/a"})
+
+#: Metrics measured in tonnes of CO2 equivalent.
+EMISSIONS_METRICS = frozenset(
+    {
+        "scope1_2_emissions",
+        "scope1_emissions",
+        "scope2_emissions",
+        "scope3_emissions",
+        "co2_emissions",
+    }
+)
+
+#: Metrics measured as a raw headcount.
+COUNT_METRICS = frozenset({"employees"})
+
+#: Money is compared in millions: a unitless figure is read at face value.
+_MONEY_SCALE_MILLION = {"thousand": 1e-3, "million": 1.0, "billion": 1e3}
+_COUNT_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
+_EMISSIONS_SCALE_TONNES = {"tCO2e": 1.0, "ktCO2e": 1e3, "MtCO2e": 1e6}
+# "million" on an emissions metric means millions of tonnes.
+_EMISSIONS_FROM_MONEY_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
+
+
+def normalize_unit(unit: str | None) -> str | None:
+    """Canonical spelling of a unit, or ``None`` when no unit was reported."""
+    if unit is None:
+        return None
+    text = str(unit).strip()
+    lowered = text.lower()
+    if lowered in _ABSENT_UNITS:
+        return None
+    if lowered in UNIT_ALIASES:
+        return UNIT_ALIASES[lowered]
+    # Unknown units are kept (lower-cased) so identical units still compare and
+    # different ones stay explicitly incompatible.
+    return lowered
+
+
+@dataclass(frozen=True)
+class CanonicalValue:
+    """A value expressed on its metric's common base.
+
+    ``dimension`` is the comparability key: two values may only be compared
+    when their dimensions match (``money``, ``emissions``, ``count``,
+    ``percent`` or ``unit:<name>``). ``unit`` is the display unit of the base.
+    """
+
+    value: float
+    dimension: str
+    unit: str | None
+    currency: str | None = None
+
+
+def canonicalize_value(
+    value: float,
+    unit: str | None,
+    currency: str | None,
+    metric: str | None = None,
+) -> CanonicalValue:
+    """Express ``value`` on the base scale of its metric.
+
+    * money: millions (a unitless currency figure is read in millions);
+    * emissions: tonnes of CO2 equivalent;
+    * employees: a raw headcount;
+    * percent: unchanged;
+    * an unrecognized unit keeps its magnitude and becomes its own dimension.
+    """
+    canonical = normalize_unit(unit)
+    category = normalize_metric(metric) if metric else ""
+    if canonical == "percent":
+        return CanonicalValue(float(value), "percent", "percent", currency)
+    if canonical in _EMISSIONS_SCALE_TONNES:
+        return CanonicalValue(
+            float(value) * _EMISSIONS_SCALE_TONNES[canonical], "emissions", "tCO2e", currency
+        )
+    is_emissions = category in EMISSIONS_METRICS
+    is_count = category in COUNT_METRICS
+    if canonical is None:
+        if is_emissions:
+            return CanonicalValue(float(value), "emissions", "tCO2e", currency)
+        if is_count:
+            return CanonicalValue(float(value), "count", None, currency)
+        return CanonicalValue(float(value), "money", "million", currency)
+    if canonical in _MONEY_SCALE_MILLION:
+        if is_emissions:
+            return CanonicalValue(
+                float(value) * _EMISSIONS_FROM_MONEY_SCALE[canonical],
+                "emissions",
+                "tCO2e",
+                currency,
+            )
+        if is_count:
+            return CanonicalValue(
+                float(value) * _COUNT_SCALE[canonical], "count", None, currency
+            )
+        return CanonicalValue(
+            float(value) * _MONEY_SCALE_MILLION[canonical], "money", "million", currency
+        )
+    return CanonicalValue(float(value), f"unit:{canonical}", canonical, currency)
+
+
+def are_comparable(a: CanonicalValue, b: CanonicalValue) -> bool:
+    """May these two canonical values be compared at all?
+
+    A percentage is never comparable with an absolute amount, and figures in two
+    different currencies are never reconciled.
+    """
+    if a.dimension != b.dimension:
+        return False
+    return not (a.currency and b.currency and a.currency != b.currency)
+
 
 
 def extract_year_columns(header: list[str]) -> dict[int, list[int]]:

@@ -32,6 +32,9 @@ from app.schemas.research import (
     VerifyClaimInput,
 )
 from app.tools.financial import (
+    CanonicalValue,
+    are_comparable,
+    canonicalize_value,
     detect_unit,
     extract_numbers,
     metric_label,
@@ -866,7 +869,7 @@ def _build_comparisons(
             continue
         changes: list[Variance] = []
         for previous, current in zip(periods, periods[1:], strict=False):
-            comparable = _comparable_pair(previous, current)
+            comparable = _comparable_pair(previous, current, metric)
             if comparable is None:
                 missing.append(
                     f"Units or currencies for {metric_label(metric)} FY{previous.period} and "
@@ -911,38 +914,25 @@ def _build_comparisons(
     return comparisons
 
 
-_UNIT_SCALE = {"thousand": 0.001, "million": 1.0, "millions": 1.0, "billion": 1000.0, "bn": 1000.0}
+def _comparable_pair(
+    previous: PeriodValue, current: PeriodValue, metric: str | None = None
+) -> tuple[float, float, str | None] | None:
+    """Both period values on one base scale, or ``None`` when incomparable.
 
-
-def _comparable_pair(previous: PeriodValue, current: PeriodValue) -> tuple[float, float, str | None] | None:
+    Canonicalization is shared with contradiction detection
+    (:func:`app.tools.financial.canonicalize_value`), so a unitless figure is
+    read in the metric's default scale (millions for money, tonnes for
+    emissions, a raw count for employees) and every scaled unit is converted to
+    that base. Comparing 41,635 (unitless, millions) with 41.6 billion therefore
+    yields ~0%, not a 99.9% "change".
+    """
     if previous.value is None or current.value is None:
         return None
-    pu = (previous.unit or "").lower()
-    cu = (current.unit or "").lower()
-    if pu == "percent" or cu == "percent":
+    left = canonicalize_value(previous.value, previous.unit, previous.currency, metric)
+    right = canonicalize_value(current.value, current.unit, current.currency, metric)
+    if not are_comparable(left, right):
         return None
-    if previous.currency and current.currency and previous.currency != current.currency:
-        return None
-    if pu in _UNIT_SCALE and cu in _UNIT_SCALE:
-        return (
-            previous.value * _UNIT_SCALE[pu],
-            current.value * _UNIT_SCALE[cu],
-            "million",
-        )
-    if pu == cu:
-        return previous.value, current.value, previous.unit
-    # A merged table row may lose its unit while the other side keeps one.
-    # A unitless figure is read at face value — i.e. already on the base
-    # (million) scale, exactly as the contradiction detector reads it — and the
-    # scaled side is converted to millions. Comparing 41,635 (unitless) with
-    # 41.6 billion therefore yields ~0%, not a 99.9% "change".
-    if not pu and cu in _UNIT_SCALE:
-        return previous.value, current.value * _UNIT_SCALE[cu], "million"
-    if not cu and pu in _UNIT_SCALE:
-        return previous.value * _UNIT_SCALE[pu], current.value, "million"
-    if (pu and cu) or (pu in _UNIT_SCALE or cu in _UNIT_SCALE):
-        return None
-    return previous.value, current.value, previous.unit or current.unit
+    return left.value, right.value, left.unit or right.unit
 
 
 # ---------------------------------------------------------------------------
@@ -1062,11 +1052,11 @@ def _detect_numeric_contradictions(
                     # (headline table, restated table). Compare every pair
                     # instead of only the first candidate per document.
                     for ca in docs[i]:
-                        a = _canonical_candidate(ca)
+                        a = _canonical_candidate(ca, metric)
                         if a is None:
                             continue
                         for cb in docs[j]:
-                            b = _canonical_candidate(cb)
+                            b = _canonical_candidate(cb, metric)
                             if b is None:
                                 continue
                             rel = _relative_difference(a, b)
@@ -1113,45 +1103,35 @@ def _detect_numeric_contradictions(
     return output
 
 
-def _canonical_candidate(candidate: FactCandidate) -> tuple[float, str, str | None] | None:
-    """Express a candidate value on the common scale used for comparison.
+def _canonical_candidate(candidate: FactCandidate, metric: str | None) -> CanonicalValue:
+    """Express a candidate on the common base used for comparison.
 
-    Every scaled unit is converted to millions so pairings such as
-    raw/billion or thousand/billion stay commensurate. A value without a usable
-    unit (a merged row that lost its header, or an absolute quantity such as
-    tCO2e) keeps its magnitude and is read in the same scale as the other side.
+    Every candidate is normalized: money in millions (a unitless currency
+    figure is read at face value), emissions in tonnes of CO2 equivalent,
+    employees as a raw count, percentages unchanged. Compatibility (percent vs
+    absolute, mismatched currencies) is decided by
+    :func:`app.tools.financial.are_comparable`, never here, so this function
+    always returns a value.
     """
-    unit = (candidate.unit or "").strip().lower()
-    if unit == "percent":
-        return candidate.value, "percent", candidate.currency
-    if unit in _UNIT_SCALE:
-        return candidate.value * _UNIT_SCALE[unit], "million", candidate.currency
-    return candidate.value, "raw", candidate.currency
+    return canonicalize_value(candidate.value, candidate.unit, candidate.currency, metric)
 
 
-def _relative_difference(
-    a: tuple[float, str, str | None], b: tuple[float, str, str | None]
-) -> float | None:
+def _relative_difference(a: CanonicalValue, b: CanonicalValue) -> float | None:
     """Relative difference between two canonical values, or None when the pair
     is not a genuine contradiction.
 
     Both sides reach this function already normalized to a common scale by
-    :func:`_canonical_candidate`, so raw, thousand, million and billion figures
-    are compared at face value. Only genuinely incompatible dimensions (a
-    percentage against an absolute amount, or mismatched currencies) skip the
-    comparison; a difference beyond 1% (+ a rounding floor) is a contradiction.
+    :func:`_canonical_candidate`. Only genuinely incompatible dimensions (a
+    percentage against an absolute amount, mismatched currencies, different
+    unknown units) skip the comparison; a difference beyond 1% (+ a rounding
+    floor) is a contradiction.
     """
-    va, unit_a, cur_a = a
-    vb, unit_b, cur_b = b
-    if cur_a and cur_b and cur_a != cur_b:
+    if not are_comparable(a, b):
         return None
-    if (unit_a == "percent") != (unit_b == "percent"):
-        # A share of something is not comparable with an absolute amount.
+    diff = abs(a.value - b.value)
+    if diff <= max(0.5, 0.01 * max(abs(a.value), abs(b.value))):
         return None
-    diff = abs(va - vb)
-    if diff <= max(0.5, 0.01 * max(abs(va), abs(vb))):
-        return None
-    return diff / max(abs(va), abs(vb), 1e-9)
+    return diff / max(abs(a.value), abs(b.value), 1e-9)
 
 
 
