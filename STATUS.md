@@ -43,4 +43,10 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 - Frontend production build passes.
 - Full corpus ingestion is running; evaluation dataset and final metrics
   follow.
-- fix/evidence-grounding (2026-12-11): table citations quote stored table/page text; headline and narrative citations validated; 94 tests pass.
+- Correctness hardening merged to `main` (2026-12-11, `fix/agent-robustness`):
+  deterministic retrieval ordering (dense + lexical, HNSW tie-break), fixed
+  numeric parsing and transposed/ambiguous table headers, citations restricted
+  to their own cited evidence (stored table/page text), headline and narrative
+  claims require citations, contradiction units/footnotes normalized, RBAC and
+  company-filter scope checked, and confidence drops when no facts verify.
+  110 tests pass (85 test functions, some parametrized); ruff clean.
