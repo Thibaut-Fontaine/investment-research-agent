@@ -269,6 +269,26 @@ def _cell_values(text: str) -> list[float]:
     return extract_row_values(text, is_scope=False)
 
 
+def _normalized_label(cell: str) -> str:
+    return re.sub(r"\s+", " ", str(cell or "").lower().replace("&", " and "))
+
+
+def _label_column(cells: list[str], aliases: list[str]) -> tuple[int, list[str]]:
+    """Index and aliases of the cell holding the metric label.
+
+    Layout extraction does not always keep the label in the first column: in a
+    transposed table the metric name sits in the first cell while the header
+    row starts with the reporting years. Match the aliases cell by cell and
+    fall back to column 0 (the historical assumption) when nothing matches.
+    """
+    for idx, cell in enumerate(cells):
+        label_clean = _normalized_label(cell)
+        matched = [a for a in aliases if re.search(rf"\b{re.escape(a.lower())}\b", label_clean)]
+        if matched:
+            return idx, matched
+    return 0, []
+
+
 @dataclass
 class TableRowCandidate:
     period: int
@@ -278,6 +298,68 @@ class TableRowCandidate:
     unit: str | None
     currency: str | None
     confidence: float
+
+
+def _transposed_candidates(
+    cells: list[str],
+    *,
+    label_idx: int,
+    label: str,
+    year_columns: dict[int, list[int]],
+    header: list[str],
+    periods: list[int],
+    caption: str | None,
+    caption_unit: str | None,
+    caption_currency: str | None,
+) -> list[TableRowCandidate]:
+    """Map a transposed row (label first, then one value per year header).
+
+    When the header starts with a reporting year, header column indices no
+    longer line up with the row cells: the values are offset by one. Pair them
+    positionally, but only when the number of distinct values matches the
+    number of year headers exactly. Anything else (merged cells, missing or
+    unparsable values) is ambiguous, so the row is skipped instead of shifted.
+    """
+    years = [
+        year
+        for _, values in sorted(year_columns.items())
+        for year in sorted(values, reverse=True)
+    ]
+    values: list[float] = []
+    for idx, cell in enumerate(cells):
+        if idx == label_idx:
+            continue
+        text = str(cell or "").strip()
+        if not text:
+            continue
+        cell_values = _cell_values(text)
+        if not cell_values:
+            if "%" in text:
+                # Growth / percentage column, not a reporting year.
+                continue
+            return []
+        if len(cell_values) != 1:
+            return []
+        values.append(cell_values[0])
+    if not values or len(values) != len(years):
+        return []
+    unit, currency = detect_unit(" ".join([caption or "", *header]))
+    output: list[TableRowCandidate] = []
+    for value, period in zip(values, years, strict=True):
+        if periods and period not in periods:
+            continue
+        output.append(
+            TableRowCandidate(
+                period=period,
+                value=value,
+                row_label=label,
+                column_header=str(period),
+                unit=unit or caption_unit,
+                currency=currency or caption_currency,
+                confidence=0.7,
+            )
+        )
+    return output
 
 
 def candidates_from_table(
@@ -300,12 +382,25 @@ def candidates_from_table(
         cells = [str(c or "") for c in row]
         if not cells:
             continue
-        label = cells[0]
-        label_clean = re.sub(r"\s+", " ", label.lower().replace("&", " and "))
-        matched_aliases = [
-            a for a in aliases if re.search(rf"\b{re.escape(a.lower())}\b", label_clean)
-        ]
+        label_idx, matched_aliases = _label_column(cells, aliases)
         if not matched_aliases:
+            continue
+        label = cells[label_idx]
+        label_clean = _normalized_label(label)
+        if label_idx in year_columns:
+            output.extend(
+                _transposed_candidates(
+                    cells,
+                    label_idx=label_idx,
+                    label=label,
+                    year_columns=year_columns,
+                    header=header,
+                    periods=periods,
+                    caption_unit=caption_unit,
+                    caption_currency=caption_currency,
+                    caption=caption,
+                )
+            )
             continue
         produced = False
         # Avoid section headers that have no numeric cells.
