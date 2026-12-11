@@ -269,9 +269,10 @@ def test_variance_works_across_emissions_scales():
     assert pair is not None
     prev_value, cur_value, unit = pair
     assert unit == "tCO2e"
-    assert calculate_variance(prev_value, cur_value).percentage_change == pytest.approx(
-        0.0087, abs=0.001
-    )
+    # 450,361 t vs 450,400 t: a 39 t gap, rounded to two decimals by design.
+    assert prev_value == pytest.approx(450361)
+    assert cur_value == pytest.approx(450400)
+    assert calculate_variance(prev_value, cur_value).percentage_change == pytest.approx(0.01)
 
 
 def test_variance_uses_count_scale_for_employees():
