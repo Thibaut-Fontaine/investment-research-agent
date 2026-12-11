@@ -57,6 +57,21 @@ def test_extract_numbers_ignores_currency_and_keeps_year():
     assert 8.1 in values
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Revenue 48,200 45,000 41,635", [48200, 45000, 41635]),
+        ("41 635", [41635]),
+        ("41\u00a0635", [41635]),
+        ("Employees 12 345", [12345]),
+        ("Net sales 1 234 567", [1234567]),
+        ("Revenue 48,200 100.0% margin", [48200, 100.0]),
+    ],
+)
+def test_extract_numbers_does_not_merge_separate_values(text, expected):
+    assert extract_numbers(text) == expected
+
+
 def test_numbers_match_tolerance():
     assert numbers_match(41635, 41635.0)
     assert numbers_match(41635, 41600, tolerance=0.01)
@@ -106,6 +121,38 @@ def test_candidates_from_table_maps_year_columns():
     assert {c.period for c in revenue} == {2022, 2023, 2024}
     assert {c.period: c.value for c in revenue}[2022] == 41635.0
     assert all(c.unit == "million" for c in revenue)
+
+
+def test_candidates_from_table_handles_transposed_layout():
+    """Year headers with the metric in the first column must not shift periods."""
+    columns = ["2024", "2023", "2022"]
+    rows = [["Revenue", "48,200", "45,000", "41,635"]]
+    candidates = candidates_from_table(
+        columns,
+        rows,
+        aliases=["revenue", "net sales"],
+        periods=[2022, 2023, 2024],
+        caption="Consolidated key figures (in millions of euros)",
+    )
+    assert {(c.period, c.value) for c in candidates} == {
+        (2024, 48200.0),
+        (2023, 45000.0),
+        (2022, 41635.0),
+    }
+
+
+def test_transposed_layout_with_missing_values_is_not_guessed():
+    """Fewer values than year headers must be skipped, not shifted."""
+    columns = ["2024", "2023", "2022"]
+    rows = [["Revenue", "48,200", "45,000"]]
+    candidates = candidates_from_table(
+        columns,
+        rows,
+        aliases=["revenue", "net sales"],
+        periods=[2022, 2023, 2024],
+        caption="Consolidated key figures (in millions of euros)",
+    )
+    assert candidates == []
 
 
 def test_merged_row_values_are_mapped_to_year_columns():
