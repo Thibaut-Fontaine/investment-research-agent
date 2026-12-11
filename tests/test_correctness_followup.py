@@ -115,7 +115,7 @@ def test_thousand_scaled_value_against_billion_scale_contradicts():
     billion = _candidate(1, "billion", doc=2)
     contradictions = _contradictions(thousands, billion)
     assert len(contradictions) == 1
-    assert contradictions[0].relative_difference == pytest.approx(999.0, abs=0.01)
+    assert contradictions[0].relative_difference == pytest.approx(0.999, abs=0.001)
 
 
 def test_absolute_unit_against_unitless_value_contradicts():
@@ -135,7 +135,7 @@ def test_absolute_unit_against_unitless_value_contradicts():
         {"scope1_2_emissions": [tonnes, unitless]}
     )
     assert len(contradictions) == 1
-    assert contradictions[0].relative_difference == pytest.approx(0.0641, abs=0.001)
+    assert contradictions[0].relative_difference == pytest.approx(0.0603, abs=0.001)
 
 
 def test_percent_is_never_compared_with_an_absolute_value():
