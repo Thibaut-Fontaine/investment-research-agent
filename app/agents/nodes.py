@@ -1029,7 +1029,10 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
             if candidate_summary and _summary_is_grounded(
                 candidate_summary, ctx.evidence, facts, comparisons
             ):
-                headline = candidate_headline
+                if _headline_is_grounded(
+                    candidate_headline, candidate_summary, ctx.evidence, facts, comparisons
+                ):
+                    headline = candidate_headline
                 summary = candidate_summary
             for raw in parsed.get("claims", []) or []:
                 claim = _validated_llm_claim(raw, ctx, facts, comparisons)
@@ -1242,6 +1245,28 @@ def _summary_is_grounded(
     if not selected and not selected_facts:
         return False
     return _numbers_are_grounded(summary, ids, facts, comparisons, evidence=selected)
+
+
+def _headline_is_grounded(
+    headline: str,
+    summary: str,
+    evidence: list[EvidenceItem],
+    facts: list[Fact],
+    comparisons: list[MetricComparison],
+) -> bool:
+    """An LLM headline may only keep numbers anchored in the cited evidence.
+
+    Headlines rarely repeat [E#] markers, so they inherit the citation markers
+    of the summary they accompany; the numbers themselves are still checked.
+    """
+    ids = {f"E{m}" for m in re.findall(r"\[E(\d+)\]", f"{headline} {summary}")}
+    if not ids:
+        return not extract_numbers(headline)
+    by_id = {e.evidence_id for e in evidence}
+    if not ids.issubset(by_id):
+        return False
+    selected = [e for e in evidence if e.evidence_id in ids]
+    return _numbers_are_grounded(headline, ids, facts, comparisons, evidence=selected)
 
 
 def _numbers_are_grounded(
