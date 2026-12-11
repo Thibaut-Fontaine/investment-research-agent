@@ -6,7 +6,7 @@ from typing import Any, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -350,12 +350,21 @@ class ToolRunner:
         if not periods:
             raise AppError("At least one reporting period is required.", status_code=422)
         company = payload.company.strip()
+        if not company:
+            raise AppError("A company name is required.", status_code=422)
+        if "%" in company or "_" in company:
+            # ``ilike`` used to hand user input SQL wildcard semantics, letting a
+            # caller widen the company filter beyond the requested company.
+            raise AppError(
+                "Company name must not contain wildcard characters (% or _).",
+                status_code=422,
+            )
         min_period, max_period = min(periods), max(periods)
 
         stmt = (
             select(TableRecord, Document)
             .join(Document, TableRecord.document_id == Document.id)
-            .where(Document.company.ilike(company))
+            .where(func.lower(Document.company) == company.lower())
             .where(Document.fiscal_year >= min_period - 1)
             .where(Document.fiscal_year <= max_period + 1)
         )

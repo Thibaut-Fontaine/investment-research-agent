@@ -296,6 +296,9 @@ def _select_primary(
             0 if c.source_kind == "table" else 1,
             -_source_quality(c),
             len(label_tokens),
+            # Final deterministic tie-break: without it the winner depended on
+            # the order the database returned otherwise identical candidates.
+            str(c.chunk_id),
         )
 
     return min(group, key=rank)
@@ -1398,6 +1401,10 @@ def _citation(evidence: EvidenceItem) -> Citation:
     )
 
 
+def _contradiction_penalty(contradictions: list[Contradiction]) -> float:
+    return min(0.2, 0.05 * len(contradictions))
+
+
 def _confidence(
     verified_facts: list[Fact],
     contradictions: list[Contradiction],
@@ -1409,12 +1416,12 @@ def _confidence(
     score = 0.7
     if not verified_facts:
         # Retrieval alone is not verification: without a fact checked against
-        # its cited page the answer must not claim confidence.
-        return 0.2
+        # its cited page the answer must not claim confidence. Contradictions
+        # still lower it, exactly as they do for verified answers.
+        return round(max(0.1, 0.2 - _contradiction_penalty(contradictions)), 2)
     good = sum(1 for f in verified_facts if f.status in {"verified", "calculation"})
     score = 0.55 + 0.35 * (good / len(verified_facts))
-    if contradictions:
-        score -= min(0.2, 0.05 * len(contradictions))
+    score -= _contradiction_penalty(contradictions)
     return round(max(0.1, min(0.95, score)), 2)
 
 
