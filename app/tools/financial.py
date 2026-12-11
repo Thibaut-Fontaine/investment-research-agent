@@ -110,9 +110,16 @@ def metric_label(metric: str) -> str:
 
 
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
-NUMBER_RE = re.compile(
-    r"(?<![\w.])[-−–]?\(?\s*(?:[€$£¥]\s*)?\d[\d\s\u00a0.,']*(?:[.,]\d+)?\s*%?\s*\)?"
+# A number is either grouped with commas/apostrophes ("48,200"), grouped with
+# single spaces/NBSP where every group but the first is exactly three digits
+# ("41 635"), or a bare integer. A space never continues a comma-grouped number
+# so adjacent values ("48,200 45,000") stay separate.
+_NUMBER_BODY = (
+    r"(?:\d{1,3}(?:[,\u00a0']\d{3})+(?:[.,]\d+)?"
+    r"|\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?"
+    r"|\d+(?:[.,]\d+)?)"
 )
+NUMBER_RE = re.compile(rf"(?<![\w.])[-−–]?\(?\s*(?:[€$£¥]\s*)?{_NUMBER_BODY}\s*%?\s*\)?")
 
 
 def parse_number(raw: str | None) -> float | None:
