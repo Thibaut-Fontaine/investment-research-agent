@@ -1284,11 +1284,11 @@ def _numbers_are_grounded(
         if not evidence_ids or item.evidence_id in evidence_ids:
             allowed.extend(abs(n) for n in extract_numbers(item.excerpt))
     for fact in facts:
-        # Verified facts have already been checked against their own source;
-        # they are valid anchors even if the narrative cites a different
-        # (still valid) evidence id for the same statement.
-        if fact.value is not None:
-            allowed.append(abs(fact.value))
+        # A fact is an anchor only for the evidence it actually cites: a claim
+        # citing E1 must not be grounded by a value verified on E9.
+        if fact.value is None or not (set(fact.evidence_ids) & evidence_ids):
+            continue
+        allowed.append(abs(fact.value))
     for comparison in comparisons:
         for period in comparison.periods:
             if period.value is not None:
