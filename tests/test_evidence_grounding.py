@@ -124,7 +124,7 @@ def sanofi_sources(db_session, users) -> dict[str, Document]:
         fiscal_year=2023,
         page=38,
         prose=(
-            "Total Scope 1 and 2 market-based emissions for fiscal year 2022 "
+            "Sanofi total Scope 1 and 2 market-based emissions for fiscal year 2022 "
             "(FY2022), fiscal year 2023 (FY2023) and fiscal year 2024 (FY2024) "
             "are presented in the emissions table below."
         ),
@@ -144,7 +144,7 @@ def sanofi_sources(db_session, users) -> dict[str, Document]:
         fiscal_year=2024,
         page=42,
         prose=(
-            "Total Scope 1 and 2 market-based emissions for fiscal year 2022 "
+            "Sanofi total Scope 1 and 2 market-based emissions for fiscal year 2022 "
             "(FY2022), fiscal year 2023 (FY2023) and fiscal year 2024 (FY2024) "
             "are presented in the emissions table below."
         ),
