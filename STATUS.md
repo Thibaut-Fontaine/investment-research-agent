@@ -15,6 +15,7 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 | 5 | Evaluation dataset + runner | runner done, dataset in progress |
 | 6 | React UI | done (builds) |
 | 7 | Real CAC40 corpus, demo scenarios, review, merge | corpus downloading/ingesting |
+| 8 | Optional LightRAG adapter, source map, index CLI, `lightrag_query` tool | done on `feat/lightrag` (not wired to LangGraph) |
 
 ## Decisions
 
@@ -44,3 +45,4 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 - Full corpus ingestion is running; evaluation dataset and final metrics
   follow.
 - fix/evidence-grounding (2026-12-11): table citations quote stored table/page text; headline and narrative citations validated; 94 tests pass.
+- feat/lightrag (2026-12-11): optional graph layer added, disabled by default. `lightrag-hku==1.5.7` installed (tenacity 9.2.1→9.1.4, within pin); 150 tests pass + 1 opt-in integration test skipped. Real adapter executed once with hash embeddings and a fake extraction LLM (no API cost): insert→`aquery_data`→source-map→page mapping verified. LangGraph routing intentionally unchanged.

@@ -123,6 +123,45 @@ cd frontend && npm install && npm run dev
 The database is exposed on host port **5434** to avoid collisions with other
 local PostgreSQL instances.
 
+## Optional knowledge-graph index (LightRAG)
+
+The retrieval pipeline is unchanged by default. An optional graph layer adds
+entity/relation context and a typed `lightrag_query` tool; it is **disabled**
+unless all of the following are true: `LIGHTRAG_ENABLED=true`, an index exists
+under `data/lightrag/<workspace>/source_map.json`, and the LLM key is set.
+
+```bash
+cp .env.example .env          # set LLM_API_KEY, LIGHTRAG_ENABLED=true
+.venv/bin/python scripts/index_lightrag.py --dry-run          # selection + cost estimate
+.venv/bin/python scripts/index_lightrag.py --limit 50         # bounded build, Sanofi only
+.venv/bin/python scripts/index_lightrag.py --reindex          # rebuild from scratch
+```
+
+- Pinned to `lightrag-hku==1.5.7`, the last release supporting Python 3.10.
+  Do not install the similarly named `lightrag` package.
+- File-backed storages (`JsonKVStorage`, `NanoVectorDBStorage`,
+  `NetworkXStorage`) under `data/lightrag/investment_research/`; generated data
+  is gitignored and never committed.
+- One LightRAG document per stored page chunk (`ids=[chunk_id]`,
+  `file_path=sanofi/2024/annual_report/<doc>_p042_c03.txt`). LightRAG keeps only
+  the basename, so the filename carries document identity; the sidecar
+  `source_map.json` resolves both the full path and LightRAG's basename back to
+  `(chunk_id, document_id, page)` and is written atomically.
+  `chunk_token_size=3000` guarantees no re-chunking.
+- Only publicly readable chunks of `LIGHTRAG_COMPANIES` (default Sanofi) are
+  indexed. Restricted documents must not share a workspace: entity descriptions
+  aggregate text and cannot be RBAC-filtered after extraction. Query results are
+  still re-checked against `can_access_document` before being returned.
+- Cost: about **$0.4–0.9** for 200 chunks with DeepSeek at peak rates
+  (`LIGHTRAG_GLEANING=0`). Indexing is one extraction call per chunk and is
+  bounded by `LIGHTRAG_MAX_CHUNKS=250`.
+- Missing package, missing/corrupt index, embedding-model mismatch or a failed
+  query returns `degraded=true` with a note; the tool never raises and the
+  agents fall back to the normal retrieval tools.
+- The default suite never imports the package. To run the opt-in adapter test
+  against the pinned API with hash embeddings and a fake extraction LLM:
+  `LIGHTRAG_INTEGRATION=1 .venv/bin/python -m pytest tests/test_lightrag_integration.py`.
+
 ## API
 
 | Method | Endpoint | Description |
