@@ -105,6 +105,29 @@ def test_source_map_rejects_duplicate_file_path():
         source_map.add(path, **_entry(document, _chunk(document)))
 
 
+def test_source_map_resolves_lightrag_normalized_basename():
+    document = _document()
+    chunk = _chunk(document)
+    path = build_file_path(document, chunk)
+    source_map = SourceMap(embedding_model="all-MiniLM-L6-v2", embedding_dim=384)
+    source_map.add(path, **_entry(document, chunk))
+
+    # LightRAG stores and returns ``normalize_document_file_path``'s basename.
+    entry = source_map.get(path.rsplit("/", 1)[-1])
+    assert entry is not None and entry.chunk_id == chunk.id
+
+
+def test_source_map_rejects_duplicate_basenames():
+    document = _document()
+    chunk = _chunk(document)
+    source_map = SourceMap(embedding_model="all-MiniLM-L6-v2", embedding_dim=384)
+    basename = build_file_path(document, chunk).rsplit("/", 1)[-1]
+    source_map.add(f"sanofi/2024/{basename}", **_entry(document, chunk))
+
+    with pytest.raises(SourceMapError):
+        source_map.add(f"sanofi/2023/{basename}", **_entry(document, _chunk(document)))
+
+
 def test_source_map_save_is_atomic(tmp_path):
     document = _document()
     chunk = _chunk(document)

@@ -82,7 +82,8 @@ def test_real_adapter_maps_file_paths_back_to_pages(tmp_path):
         )
         assert payload["status"] == "success"
         returned_paths = {chunk["file_path"] for chunk in payload["data"]["chunks"]}
-        assert path in returned_paths
+        # LightRAG normalises document file paths to the basename.
+        assert path.rsplit("/", 1)[-1] in returned_paths
 
         source_map = SourceMap(embedding_model="hash-384", embedding_dim=384)
         source_map.add(

@@ -124,14 +124,34 @@ class RagEngine:
         from lightrag.utils import EmbeddingFunc
 
         settings = self.settings
+
+        # LightRAG builds its global config with ``dataclasses.asdict``, which
+        # deep-copies every field. A *bound method* would drag the engine (and
+        # its locks) into that deepcopy and fail; plain functions are atomic.
+        async def llm_model_func(
+            prompt: str,
+            system_prompt: str | None = None,
+            history_messages: list[dict[str, str]] | None = None,
+            **kwargs: Any,
+        ) -> str:
+            return await self._llm(
+                prompt,
+                system_prompt=system_prompt,
+                history_messages=history_messages,
+                **kwargs,
+            )
+
+        async def embedding_func(texts: list[str], **kwargs: Any) -> np.ndarray:
+            return await self._embed_documents(texts, **kwargs)
+
         self.rag = LightRAG(
             working_dir=settings.lightrag_dir,
             workspace=settings.lightrag_workspace,
-            llm_model_func=self._llm,
+            llm_model_func=llm_model_func,
             llm_model_name=settings.llm_model,
             embedding_func=EmbeddingFunc(
                 embedding_dim=EMBEDDING_DIM,
-                func=self._embed_documents,
+                func=embedding_func,
                 max_token_size=EMBEDDING_MAX_TOKENS,
                 model_name=settings.embedding_model,
             ),

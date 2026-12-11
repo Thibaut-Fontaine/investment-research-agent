@@ -45,6 +45,10 @@ def build_file_path(document: Any, chunk: Any) -> str:
     )
 
 
+def _basename(path: str) -> str:
+    return str(path).replace("\\", "/").rsplit("/", 1)[-1]
+
+
 class SourceMapEntry(BaseModel):
     chunk_id: UUID
     document_id: UUID
@@ -67,6 +71,11 @@ class SourceMap(BaseModel):
     def add(self, file_path: str, **entry: Any) -> SourceMapEntry:
         if file_path in self.entries:
             raise SourceMapError(f"duplicate file path in source map: {file_path}")
+        basename = _basename(file_path)
+        if any(_basename(existing) == basename for existing in self.entries):
+            # LightRAG normalises file paths to the basename, so a collision
+            # here would silently merge two chunks.
+            raise SourceMapError(f"duplicate basename in source map: {basename}")
         parsed = SourceMapEntry(**entry)
         if any(existing.chunk_id == parsed.chunk_id for existing in self.entries.values()):
             raise SourceMapError(f"chunk {parsed.chunk_id} already mapped")
@@ -76,7 +85,16 @@ class SourceMap(BaseModel):
     def get(self, file_path: str | None) -> SourceMapEntry | None:
         if not file_path:
             return None
-        return self.entries.get(file_path)
+        entry = self.entries.get(file_path)
+        if entry is not None:
+            return entry
+        # ``ainsert``/``aquery_data`` expose the canonical basename only, so
+        # fall back to the (contractually unique) basename.
+        basename = _basename(file_path)
+        for stored_path, stored in self.entries.items():
+            if _basename(stored_path) == basename:
+                return stored
+        return None
 
     def path_for_id(self, chunk_id: UUID | str) -> str | None:
         wanted = str(chunk_id)
