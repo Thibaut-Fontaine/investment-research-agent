@@ -7,6 +7,7 @@ from uuid import UUID
 from app.agents.context import ResearchContext
 from app.agents.planner import ResearchPlan, plan_research
 from app.agents.state import ResearchState
+from app.core.security import can_access_document
 from app.db.models import Chunk, Document, DocumentType, TableRecord
 from app.schemas.research import (
     Citation,
@@ -366,6 +367,11 @@ def _text_contains_value(text: str, value: float) -> bool:
 def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> EvidenceItem | None:
     document = ctx.db.get(Document, candidate.document_id)
     if document is None:
+        return None
+    # Defence in depth: candidates normally arrive from RBAC-filtered tools, but
+    # evidence — and therefore an answer citation — must never be built from a
+    # document the requesting user cannot read.
+    if not can_access_document(ctx.user, document.allowed_roles):
         return None
     chunk = _chunk_for_candidate(ctx, candidate)
     if chunk is None:
