@@ -1406,9 +1406,12 @@ def _confidence(
     if refusal:
         return 0.9 if has_evidence else 0.95
     score = 0.7
-    if verified_facts:
-        good = sum(1 for f in verified_facts if f.status in {"verified", "calculation"})
-        score = 0.55 + 0.35 * (good / len(verified_facts))
+    if not verified_facts:
+        # Retrieval alone is not verification: without a fact checked against
+        # its cited page the answer must not claim confidence.
+        return 0.2
+    good = sum(1 for f in verified_facts if f.status in {"verified", "calculation"})
+    score = 0.55 + 0.35 * (good / len(verified_facts))
     if contradictions:
         score -= min(0.2, 0.05 * len(contradictions))
     return round(max(0.1, min(0.95, score)), 2)
