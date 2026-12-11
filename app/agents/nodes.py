@@ -111,9 +111,16 @@ def research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
                 evidence_count += 1
 
     if evidence_count == 0 or not ctx.evidence:
-        # Broaden once: drop company/doc filters, keep the question terms.
+        # Broaden once: relax only the query text and document-type filter.
+        # The caller's explicit document/year/company scope always survives.
+        broaden_filters = SearchFilters(
+            company=requested.company,
+            companies=requested.companies,
+            fiscal_years=requested.fiscal_years,
+            document_ids=requested.document_ids,
+        )
         result = ctx.tool.search_documents(
-            SearchDocumentsInput(query=question, filters=SearchFilters(), limit=10)
+            SearchDocumentsInput(query=question, filters=broaden_filters, limit=10)
         )
         for item in result.results:
             ctx.add_evidence(item)
