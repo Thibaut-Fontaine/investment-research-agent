@@ -336,7 +336,9 @@ def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> Evide
     if candidate.source_kind == "table":
         # Never cite a synthesized "row | header | value" string: the excerpt
         # must be the stored markdown (or the stored page chunk as fallback).
-        stored = _stored_text(ctx, candidate) or chunk.content
+        stored = _stored_text(ctx, candidate)
+        if stored is None or not _text_contains_value(stored, candidate.value):
+            stored = chunk.content
         if not _text_contains_value(stored, candidate.value):
             # The claimed value is absent from the stored source: no confirmed
             # fact can be attached to it.
