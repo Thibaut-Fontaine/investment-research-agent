@@ -16,6 +16,9 @@ from app.schemas.research import (
     EvidenceItem,
     Fact,
     FactCandidate,
+    GraphContext,
+    GraphSource,
+    LightRAGQueryInput,
     MetricComparison,
     PeriodValue,
     ResearchAnswer,
@@ -38,6 +41,41 @@ from app.tools.financial import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Intents that benefit from graph retrieval. Financial and contradiction
+# questions keep the deterministic numeric path: a knowledge graph adds
+# qualitative context, not verifiable figures.
+GRAPH_INTENTS = {"qualitative", "esg"}
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+
+
+def select_route(
+    plan: ResearchPlan,
+    *,
+    has_evidence: bool,
+    lightrag_enabled: bool,
+) -> str:
+    """Pick the next agent after research.
+
+    Precedence is deliberate: refusal first, then the financial agent (which is
+    the only path that can verify numbers), then the optional graph layer, and
+    finally the standard verification agent.
+    """
+    if plan.out_of_scope or not has_evidence:
+        return "report"
+    if plan.needs_financial and plan.company and plan.metrics and plan.periods:
+        return "financial"
+    if (
+        lightrag_enabled
+        and plan.intent in GRAPH_INTENTS
+        and plan.company is not None
+    ):
+        return "graph"
+    return "verify"
 
 
 # ---------------------------------------------------------------------------
@@ -138,12 +176,11 @@ def research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     if plan.needs_financial and not plan.metrics:
         missing.append("No financial metric was identified in the question.")
 
-    if plan.out_of_scope or not ctx.evidence:
-        route = "report"
-    elif plan.needs_financial and plan.company and plan.metrics and plan.periods:
-        route = "financial"
-    else:
-        route = "verify"
+    route = select_route(
+        plan,
+        has_evidence=bool(ctx.evidence),
+        lightrag_enabled=ctx.settings.lightrag_enabled,
+    )
 
     agents = list(state.get("agents_run", [])) + ["research"]
     return {
@@ -153,6 +190,121 @@ def research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
         "agents_run": agents,
         "refusal": plan.out_of_scope or not ctx.evidence,
     }
+
+
+# ---------------------------------------------------------------------------
+# Knowledge-graph research agent (optional)
+# ---------------------------------------------------------------------------
+
+
+def graph_research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
+    """Query the optional LightRAG index and merge page-cited evidence.
+
+    Degraded or empty graph output is never fatal: the node explains itself and
+    the workflow continues to verification with the standard retrieval results.
+    """
+    plan = state["plan"]
+    requested = ctx.request_filters or SearchFilters()
+    doc_types = [DocumentType(t) for t in plan.doc_types if t in {d.value for d in DocumentType}]
+    filters = SearchFilters(
+        company=plan.company,
+        companies=requested.companies,
+        doc_types=doc_types,
+        fiscal_years=requested.fiscal_years,
+        document_ids=requested.document_ids,
+    )
+    payload = LightRAGQueryInput(
+        query=state.get("question") or plan.search_query,
+        limit=max(1, min(ctx.settings.lightrag_top_k, 25)),
+        mode=ctx.settings.lightrag_mode,
+        filters=filters,
+    )
+
+    notes: list[str] = []
+    added = dropped = duplicates = 0
+    result: GraphContext | None = None
+    try:
+        result = ctx.tool.lightrag_query(payload)
+    except Exception as exc:  # noqa: BLE001 - a graph failure must not fail the request
+        logger.warning("lightrag graph node failed", extra={"error": str(exc)[:300]})
+        notes.append(
+            "Knowledge-graph retrieval failed; the answer relies on standard document "
+            "retrieval only."
+        )
+
+    if result is not None:
+        added, dropped, duplicates = _merge_graph_sources(ctx, result.sources)
+        if result.degraded:
+            notes.append(
+                "Knowledge-graph retrieval ran in degraded mode"
+                + (f": {result.note}" if result.note else ".")
+                + " Standard document retrieval was used instead."
+            )
+        elif not result.sources:
+            notes.append(
+                "Knowledge-graph retrieval returned no usable citations; standard document "
+                "retrieval was used instead."
+            )
+        elif added == 0 and duplicates:
+            notes.append(
+                "Knowledge-graph passages were already present in the retrieved evidence; "
+                "no additional citation was added."
+            )
+        if dropped:
+            notes.append(
+                f"{dropped} knowledge-graph passage(s) were withheld because role-based "
+                "access control does not permit them."
+            )
+
+    agents = list(state.get("agents_run", [])) + ["graph"]
+    return {
+        "route": "verify",
+        "agents_run": agents,
+        "missing": _dedupe(list(state.get("missing", [])) + notes),
+    }
+
+
+def _merge_graph_sources(
+    ctx: ResearchContext, sources: list[GraphSource]
+) -> tuple[int, int, int]:
+    """Add graph passages to the shared evidence store.
+
+    Returns ``(added, dropped, duplicates)``. Every source is re-checked here —
+    the adapter and the tool already filter by role, but graph output must never
+    be able to bypass ``can_access_document``.
+    """
+    added = dropped = duplicates = 0
+    for source in sources:
+        if source.chunk_id is None:
+            dropped += 1
+            continue
+        if ctx.has_chunk(source.chunk_id):
+            duplicates += 1
+            continue
+        chunk = ctx.db.get(Chunk, source.chunk_id)
+        if chunk is None:
+            dropped += 1
+            continue
+        document = ctx.db.get(Document, chunk.document_id)
+        if document is None or not can_access_document(
+            ctx.user, list(document.allowed_roles or [])
+        ):
+            dropped += 1
+            continue
+        page_number = source.page_number or chunk.page_number
+        if ctx.has_page_excerpt(document.id, page_number, source.excerpt or chunk.content):
+            duplicates += 1
+            continue
+        evidence = ctx.add_evidence_for_chunk(
+            chunk.id, page_number=page_number, excerpt=source.excerpt or None
+        )
+        if evidence is None:
+            dropped += 1
+            continue
+        if evidence.evidence_id:
+            ctx.graph_evidence_ids.add(evidence.evidence_id)
+        added += 1
+    return added, dropped, duplicates
 
 
 # ---------------------------------------------------------------------------
