@@ -1,0 +1,439 @@
+{
+  "generated_at": "2026-12-11",
+  "companies": [
+    {
+      "company": "LVMH",
+      "ticker": "MC.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "LVMH Universal Registration Document 2024 (Annual Report)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/l/OTC_LVMUY_2024.pdf",
+          "bytes": 30263328,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/lvmh",
+          "notes": "Verified: HTTP 206 ranged GET, body starts with %PDF-, content-type application/pdf. Official LVMH site (lvmh.com/en/publications) is JS-rendered and only exposes 2025 docs; annualreports.com mirror used."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "LVMH Universal Registration Document 2023 (Annual Report)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/l/OTC_LVMUY_2023.pdf",
+          "bytes": 26077775,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/lvmh",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF- header, application/pdf, 26.1 MB."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "LVMH Universal Registration Document 2022 (Annual Report)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/l/OTC_LVMUY_2022.pdf",
+          "bytes": 30591172,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/lvmh",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF- header, application/pdf, 30.6 MB."
+        }
+      ]
+    },
+    {
+      "company": "Hermès International",
+      "ticker": "RMS.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "Hermès 2024 Universal Registration Document including the Annual Financial Report (English)",
+          "url": "https://assets-finance.hermes.com/s3fs-public/node/pdf_file/2025-05/1746455904/250328_hermes_urd2024_en.pdf",
+          "bytes": 14730283,
+          "verified": true,
+          "source_page": "https://finance.hermes.com/en/financial-publications",
+          "notes": "Verified: HTTP 200 HEAD (application/pdf, 14.7 MB) + ranged GET body starts %PDF-. URD filed with AMF 27 March 2025."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "Hermès 2023 Universal Registration Document including the Annual Financial Report (English)",
+          "url": "https://assets-finance.hermes.com/s3fs-public/node/pdf_file/2024-06/1719224333/240326_hermes_2023urd_en_01.pdf",
+          "bytes": 28613860,
+          "verified": true,
+          "source_page": "https://finance.hermes.com/en/financial-publications",
+          "notes": "Verified: HTTP 200, content-type application/pdf, 28.6 MB. URD filed with AMF 26 March 2024."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "Hermès 2022 Universal Registration Document (English)",
+          "url": "https://assets-finance.hermes.com/s3fs-public/node/pdf_file/2023-05/1684143348/hermes-urd-2022-en_01.pdf",
+          "bytes": 8244126,
+          "verified": true,
+          "source_page": "https://finance.hermes.com/en/financial-publications",
+          "notes": "Verified: HTTP 200, application/pdf, 8.2 MB. Smaller than the 2023/2024 editions (different production/graphics); file comes from Hermès' own asset CDN."
+        }
+      ]
+    },
+    {
+      "company": "L'Oréal",
+      "ticker": "OR.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "L'Oréal Universal Registration Document 2024 (English)",
+          "url": "https://www.loreal-finance.com/sites/default/files/2025-03/LOREAL_DEU_2024_UK.pdf",
+          "bytes": 12472919,
+          "verified": true,
+          "source_page": "https://www.loreal-finance.com/eng/universal-registration-document",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 12.5 MB. L'Oréal's 'DEU ... UK' file is the English translation of the Document d'Enregistrement Universel."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "L'Oréal Document d'Enregistrement Universel 2023 (English translation)",
+          "url": "https://www.loreal-finance.com/sites/default/files/migrate-files/LOREAL_Document_Enregistrement_Universel_2023_en.pdf",
+          "bytes": 18849637,
+          "verified": true,
+          "source_page": "https://www.loreal-finance.com/eng/universal-registration-document",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 18.8 MB."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "L'Oréal 2022 Universal Registration Document (English)",
+          "url": "https://www.loreal-finance.com/sites/default/files/migrate-files/LOREAL_2022_Universal_Registration_Document_en.pdf",
+          "bytes": 18613482,
+          "verified": true,
+          "source_page": "https://www.loreal-finance.com/eng/universal-registration-document",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 18.6 MB."
+        }
+      ]
+    },
+    {
+      "company": "TotalEnergies",
+      "ticker": "TTE.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "TotalEnergies Universal Registration Document 2024 (English), incl. Annual Financial Report",
+          "url": "https://totalenergies.com/system/files/documents/totalenergies_universal-registration-document-2024_2025_en.pdf",
+          "bytes": 17171641,
+          "verified": true,
+          "source_page": "https://totalenergies.com/investors/publications-and-regulated-information/regulated-information/annual-financial-reports",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 17.2 MB."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "TotalEnergies Universal Registration Document 2023 (English), incl. Annual Financial Report",
+          "url": "https://totalenergies.com/system/files/documents/2024-03/totalenergies_universal-registration-document-2023_2023_en_pdf.pdf",
+          "bytes": 18704562,
+          "verified": true,
+          "source_page": "https://totalenergies.com/investors/publications-and-regulated-information/regulated-information/annual-financial-reports",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 18.7 MB."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "TotalEnergies Universal Registration Document 2022 (English), incl. Annual Financial Report",
+          "url": "https://totalenergies.com/sites/g/files/nytnzq121/files/documents/2023-03/TotalEnergies_URD_2022_EN.pdf",
+          "bytes": 17523653,
+          "verified": true,
+          "source_page": "https://totalenergies.com/investors/publications-and-regulated-information/regulated-information/annual-financial-reports",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 17.5 MB."
+        }
+      ]
+    },
+    {
+      "company": "Sanofi",
+      "ticker": "SAN.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "Sanofi Annual Report on Form 20-F 2024",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/annual-report-on-form-20-f/2024-01-01-form-20-f-2024-en.pdf",
+          "bytes": 15206402,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications/financial-reporting-center-and-key-data",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 15.2 MB."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "Sanofi Annual Report on Form 20-F 2023",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/annual-report-on-form-20-f/2023-01-01-form-20-f-2023-en.pdf",
+          "bytes": 11930914,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications/financial-reporting-center-and-key-data",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 11.9 MB. (annualreports.com mirror also exists at NYSE_SNY_2023.pdf, 14.0 MB.)"
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "Sanofi Annual Report on Form 20-F 2022",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/annual-report-on-form-20-f/2022-01-01-form-20-f-2022-en.pdf",
+          "bytes": 2482833,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications/financial-reporting-center-and-key-data",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf. Only 2.48 MB - byte-identical to the annualreports.com mirror (NYSE_SNY_2022.pdf), so it is the file Sanofi actually serves; much lighter than the 2023/2024 editions."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "esg_report",
+          "title": "2022 Corporate Social Responsibility (ESG Report, FY2022 data)",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/esg-reports/2022-01-01-declaration-of-extra-financial-performance-en.pdf",
+          "bytes": 2177116,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications"
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "esg_report",
+          "title": "2023 Corporate Social Responsibility (ESG Report, FY2023 data)",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/esg-reports/2023-01-01-declaration-of-extra-financial-performance-en.pdf",
+          "bytes": 10722240,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications"
+        },
+        {
+          "fiscal_year": 2024,
+          "doc_type": "esg_report",
+          "title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/publications/esg-reports/sustainability-statement-2024--ESG-Report-.pdf",
+          "bytes": 1778930,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/reports-and-publications"
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "presentation",
+          "title": "Sanofi Q4 and FY2022 Results Presentation",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/events/quaterly-results/2022/q4-results-2022/2023_02_03_Sanofi_Q4FY_2022_Results_Presentation.pdf",
+          "bytes": 10826606,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/financial-results-and-events/financial-results"
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "presentation",
+          "title": "Sanofi Q4 and FY2023 Results Presentation",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/events/quaterly-results/2023/2023-q4-2023-results/q4-2023-presentation-en.pdf",
+          "bytes": 19104291,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/financial-results-and-events/financial-results"
+        },
+        {
+          "fiscal_year": 2024,
+          "doc_type": "presentation",
+          "title": "Sanofi Q4 and FY2024 Results Presentation",
+          "url": "https://www.sanofi.com/assets/dotcom/content-app/events/quaterly-results/2025/2024-q4-and-full-year-2024-results/2025-01-30_Sanofi-Q4FY-2024.pdf",
+          "bytes": 3350035,
+          "verified": true,
+          "source_page": "https://www.sanofi.com/en/investors/financial-results-and-events/financial-results"
+        }
+      ]
+    },
+    {
+      "company": "Schneider Electric",
+      "ticker": "SU.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "Schneider Electric 2024 Universal Registration Document (English)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/s/OTC_SU_2024.pdf",
+          "bytes": 14629314,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/schneider-electric",
+          "notes": "Official se.com PDF mirrored by annualreports.com (byte-identical per manifest research); se.com blocks automated downloads."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "Schneider Electric 2023 Universal Registration Document (English)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/s/OTC_SU_2023.pdf",
+          "bytes": 15607488,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/schneider-electric",
+          "notes": "Official se.com PDF mirrored by annualreports.com (byte-identical per manifest research); se.com blocks automated downloads."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "Schneider Electric 2022 Universal Registration Document (English)",
+          "url": "https://www.annualreports.com/HostedData/AnnualReportArchive/s/OTC_SU_2022.pdf",
+          "bytes": 11901616,
+          "verified": true,
+          "source_page": "https://www.annualreports.com/Company/schneider-electric",
+          "notes": "Official se.com PDF mirrored by annualreports.com (byte-identical per manifest research); se.com blocks automated downloads."
+        }
+      ]
+    },
+    {
+      "company": "Airbus",
+      "ticker": "AIR.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "Airbus Annual Report 2024 (includes Universal Registration Document)",
+          "url": "https://www.airbus.com/sites/default/files/2025-04/Airbus%20Annual%20Report%202024.pdf",
+          "bytes": 15133745,
+          "verified": true,
+          "source_page": "https://www.airbus.com/en/investors/annual-reports",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 15.1 MB. Link taken from the official 2024 section of Airbus' annual reports page."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "Airbus Annual Report 2023 (includes Universal Registration Document)",
+          "url": "https://www.airbus.com/sites/default/files/2024-03/Airbus-Annual-Report-2023.pdf",
+          "bytes": 12046825,
+          "verified": true,
+          "source_page": "https://www.airbus.com/en/investors/annual-reports",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 12.0 MB."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "Airbus SE 2022 Annual Report (includes Universal Registration Document)",
+          "url": "https://www.airbus.com/sites/default/files/2023-04/2022_Airbus_SE_Annual%20_Report.pdf",
+          "bytes": 15714927,
+          "verified": true,
+          "source_page": "https://www.airbus.com/en/investors/annual-reports",
+          "notes": "Alternate official Airbus host; the 2023-05 mirror was intermittently rate-limited."
+        }
+      ]
+    },
+    {
+      "company": "BNP Paribas",
+      "ticker": "BNP.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "BNP Paribas Universal Registration Document and Annual Financial Report 2024",
+          "url": "https://invest.bnpparibas/en/document/universal-registration-document-annual-financial-report-2024-pdf",
+          "bytes": 17225487,
+          "verified": true,
+          "source_page": "https://invest.bnpparibas/en/search/reports/documents/financial-reports",
+          "notes": "Restricted for the RBAC demo: credit and admin only.",
+          "allowed_roles": [
+            "credit_analyst",
+            "administrator"
+          ]
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "BNP Paribas Universal Registration Document and Annual Financial Report 2023",
+          "url": "https://invest.bnpparibas/en/document/universal-registration-document-annual-financial-report-2023-pdf",
+          "bytes": 5439541,
+          "verified": true,
+          "source_page": "https://invest.bnpparibas/en/search/reports/documents/financial-reports",
+          "notes": "Verified: HTTP 206, content-range 0-2047/5439541, %PDF-. Lighter edition (5.4 MB) than 2024; text-heavy PDF."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "BNP Paribas Universal Registration Document and Annual Financial Report 2022",
+          "url": "https://invest.bnpparibas/en/document/universal-registration-document-2022",
+          "bytes": 6174471,
+          "verified": true,
+          "source_page": "https://invest.bnpparibas/en/search/reports/documents/financial-reports",
+          "notes": "Verified: HTTP 206, content-range 0-2047/6174471, %PDF-. Different slug pattern than 2023/2024; the '-and-annual-financial-report-2022' slug returns 404."
+        }
+      ]
+    },
+    {
+      "company": "AXA",
+      "ticker": "CS.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "AXA Universal Registration Document 2024",
+          "url": "https://www-axa-com.cdn.prismic.io/www-axa-com/aNzv1p5xUNkB1VHR_axa_urd2024_accessible_va.pdf",
+          "bytes": 23304316,
+          "verified": true,
+          "source_page": "https://www.axa.com/en/investor/annual-and-interim-reports",
+          "notes": "Verified: HTTP 206, content-range 0-2047/23304316, %PDF-. English-language 'accessible' variant linked from AXA's English 2024 annual report page; includes the CSRD chapter (hence 23 MB)."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "AXA Universal Registration Document 2023",
+          "url": "https://www-axa-com.cdn.prismic.io/www-axa-com/aNzv0Z5xUNkB1VHO_axa_urd2023_accessibleb_va.pdf",
+          "bytes": 5812185,
+          "verified": true,
+          "source_page": "https://www.axa.com/en/investor/annual-and-interim-reports",
+          "notes": "Verified: HTTP 206, content-range 0-2047/5812185, %PDF-. Linked from https://www.axa.com/en/press/publications/2023-annual-report."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "AXA Universal Registration Document 2022",
+          "url": "https://www-axa-com.cdn.prismic.io/www-axa-com/aN0PG55xUNkB1WiL_axa_urd2022_accessibleb_va.pdf",
+          "bytes": 4848702,
+          "verified": true,
+          "source_page": "https://www.axa.com/en/investor/annual-and-interim-reports",
+          "notes": "Verified: HTTP 206, content-range 0-2047/4848702, %PDF-. Byte-identical to annualreports.com axa_2022.pdf, confirming it is AXA's English URD."
+        }
+      ]
+    },
+    {
+      "company": "Safran",
+      "ticker": "SAF.PA",
+      "reports": [
+        {
+          "fiscal_year": 2024,
+          "doc_type": "annual_report",
+          "title": "Safran 2024 Universal Registration Document (English), incl. Annual Financial Report",
+          "url": "https://www.safran-group.com/sites/default/files/2025-04/2024-safran-universal-registration-document.pdf",
+          "bytes": 15921622,
+          "verified": true,
+          "source_page": "https://www.safran-group.com/finance/regulated-information",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 15.9 MB. NOTE: safran-group.com returns 403 to plain curl; requests need a browser User-Agent header."
+        },
+        {
+          "fiscal_year": 2023,
+          "doc_type": "annual_report",
+          "title": "Safran 2023 Universal Registration Document (English), incl. Annual Financial Report and Integrated Report",
+          "url": "https://www.safran-group.com/sites/default/files/2024-03/2023-safran-universal-registration-document.pdf",
+          "bytes": 18644204,
+          "verified": true,
+          "source_page": "https://www.safran-group.com/finance/regulated-information",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 18.6 MB."
+        },
+        {
+          "fiscal_year": 2022,
+          "doc_type": "annual_report",
+          "title": "Safran 2022 Universal Registration Document (English), incl. Annual Financial Report",
+          "url": "https://www.safran-group.com/sites/default/files/2023-04/SAFR_PDF_MEL_UK_DEU_2022.pdf",
+          "bytes": 16535380,
+          "verified": true,
+          "source_page": "https://www.safran-group.com/finance/regulated-information",
+          "notes": "Verified: HTTP 206 ranged GET, %PDF-, application/pdf, 16.5 MB. Filename is Safran's internal 'DEU 2022 UK' naming for the English URD."
+        }
+      ]
+    }
+  ],
+  "missing": [],
+  "summary": {
+    "annual_reports_verified": 30,
+    "esg_reports_verified": 3,
+    "companies_total": 10,
+    "verification_method": "curl ranged GET (Range: bytes=0-2047) checking %PDF- magic bytes and Content-Range total size; HEAD/Content-Length used for cross-checks. No full PDFs downloaded.",
+    "caveats": [
+      "LVMH URLs point to annualreports.com (official lvmh.com publications page is JS-rendered and only lists 2025 documents).",
+      "Sanofi FY2022 20-F is only 2.48 MB versus 11.9/15.2 MB for FY2023/FY2024; identical bytes are served by annualreports.com, so this is the genuine published file, not a truncated download.",
+      "Hermès FY2022 URD is 8.2 MB versus 28.6 MB for FY2023 (different production), served from Hermès' own asset CDN.",
+      "Schneider Electric ESG: standalone Sustainability Reports exist for all three years, so the URD is not the only ESG source; CSRD reporting is additionally embedded in the 2024 URD (chapter 2.2).",
+      "se.com and safran-group.com require a browser User-Agent (and Referer for se.com); plain curl receives 403.",
+      "AXA files are the 'accessible' PDF variants linked from AXA's English annual-report pages."
+    ]
+  },
+  "description": "Public CAC40 annual/universal registration reports (FY2022-FY2024) and Schneider Electric sustainability reports, for evidence-based research. URLs verified 2026-12-11."
+}

@@ -1,0 +1,571 @@
+{
+  "version": 1,
+  "name": "cac40-investment-research-eval",
+  "description": "32-question benchmark over 36 public CAC40 annual, ESG and results documents. Ground truth values and pages were verified against the source PDFs.",
+  "questions": [
+    {
+      "id": "fin01",
+      "question": "Compare Sanofi's net sales across FY2022, FY2023 and FY2024 and calculate the changes.",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2022,
+        2023,
+        2024
+      ],
+      "expected_answer": "Sanofi net sales were 42,997 million euros in 2022, 43,070 in 2023 and 41,081 in 2024.",
+      "expected_numbers": [
+        {
+          "value": 42997
+        },
+        {
+          "value": 43070
+        },
+        {
+          "value": 41081
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2022"
+        },
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2023"
+        },
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024"
+        }
+      ],
+      "expected_intent": "financial_comparison",
+      "expected_tools": [
+        "compare_financial_periods",
+        "calculate_variance",
+        "verify_claim"
+      ]
+    },
+    {
+      "id": "fin02",
+      "question": "How did Sanofi's net income attributable to equity holders change between FY2022, FY2023 and FY2024?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2022,
+        2023,
+        2024
+      ],
+      "expected_answer": "Net income attributable to equity holders was 8,371 million in 2022, 5,400 in 2023 and 5,560 in 2024.",
+      "expected_numbers": [
+        {
+          "value": 8371
+        },
+        {
+          "value": 5400
+        },
+        {
+          "value": 5560
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2022"
+        },
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2023"
+        },
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024"
+        }
+      ],
+      "expected_intent": "financial_comparison",
+      "expected_tools": [
+        "compare_financial_periods",
+        "calculate_variance"
+      ]
+    },
+    {
+      "id": "fin03",
+      "question": "Compare Sanofi's total Scope 1 and 2 market-based emissions across FY2022, FY2023 and FY2024.",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2022,
+        2023,
+        2024
+      ],
+      "expected_answer": "Total Scope 1 and 2 market-based emissions were 502,077 tCO2e in 2022, 423,222 in 2023 and 374,349 in 2024.",
+      "expected_numbers": [
+        {
+          "value": 502077
+        },
+        {
+          "value": 423222
+        },
+        {
+          "value": 374349
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "esg",
+      "expected_tools": [
+        "compare_financial_periods",
+        "verify_claim"
+      ]
+    },
+    {
+      "id": "fin04",
+      "question": "What were Sanofi's Scope 3 GHG emissions in FY2024?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2024
+      ],
+      "expected_answer": "Scope 3 GHG emissions were 3,822,627 tCO2e in 2024.",
+      "expected_numbers": [
+        {
+          "value": 3822627
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "esg"
+    },
+    {
+      "id": "fin05",
+      "question": "What were Sanofi's gross Scope 1 GHG emissions in FY2023?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2023
+      ],
+      "expected_answer": "Gross Scope 1 emissions were 332,470 tCO2e in 2023.",
+      "expected_numbers": [
+        {
+          "value": 332470
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "esg"
+    },
+    {
+      "id": "fin06",
+      "question": "What were Sanofi's net sales in FY2024?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2024
+      ],
+      "expected_answer": "Net sales were 41,081 million euros in 2024.",
+      "expected_numbers": [
+        {
+          "value": 41081
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024",
+          "page": 67
+        }
+      ],
+      "expected_intent": "financial_comparison",
+      "expected_tools": [
+        "verify_claim"
+      ]
+    },
+    {
+      "id": "fin07",
+      "question": "What was Sanofi's net income attributable to equity holders in FY2024?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2024
+      ],
+      "expected_answer": "Net income attributable to equity holders was 5,560 million euros in 2024.",
+      "expected_numbers": [
+        {
+          "value": 5560
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024",
+          "page": 67
+        }
+      ],
+      "expected_intent": "financial_comparison"
+    },
+    {
+      "id": "fin08",
+      "question": "What were Sanofi's net sales in FY2022?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2022
+      ],
+      "expected_answer": "Net sales were 42,997 million euros in 2022.",
+      "expected_numbers": [
+        {
+          "value": 42997
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2022",
+          "page": 67
+        }
+      ],
+      "expected_intent": "financial_comparison"
+    },
+    {
+      "id": "fin09",
+      "question": "What was Sanofi's net income attributable to equity holders in FY2023?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2023
+      ],
+      "expected_answer": "Net income attributable to equity holders was 5,400 million euros in 2023.",
+      "expected_numbers": [
+        {
+          "value": 5400
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2023",
+          "page": 64
+        }
+      ],
+      "expected_intent": "financial_comparison"
+    },
+    {
+      "id": "fin10",
+      "question": "Approximately how many employees did Sanofi have at the end of FY2022?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2022
+      ],
+      "expected_answer": "Sanofi had approximately 91,000 employees at the end of 2022.",
+      "expected_numbers": [
+        {
+          "value": 91000,
+          "tolerance": 0.02
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2022",
+          "page": 8
+        }
+      ],
+      "expected_intent": "financial_comparison"
+    },
+    {
+      "id": "fin11",
+      "question": "What were Sanofi's total Scope 1 and 2 market-based emissions in FY2024?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2024
+      ],
+      "expected_answer": "Total Scope 1 and 2 market-based emissions were 374,349 tCO2e in 2024.",
+      "expected_numbers": [
+        {
+          "value": 374349
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "esg"
+    },
+    {
+      "id": "fin12",
+      "question": "What were Sanofi's net sales in FY2023?",
+      "category": "financial_comparison",
+      "company": "Sanofi",
+      "periods": [
+        2023
+      ],
+      "expected_answer": "Net sales were 43,070 million euros in 2023.",
+      "expected_numbers": [
+        {
+          "value": 43070
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2023",
+          "page": 63
+        }
+      ],
+      "expected_intent": "financial_comparison"
+    },
+    {
+      "id": "con01",
+      "question": "Do Sanofi's FY2023 and FY2024 annual reports conflict on FY2023 net sales?",
+      "category": "contradiction",
+      "company": "Sanofi",
+      "periods": [
+        2023
+      ],
+      "expected_answer": "The FY2023 report reports 43,070 million euros while the FY2024 report presents 37,817 million under the new scope excluding Opella.",
+      "expected_numbers": [
+        {
+          "value": 43070
+        },
+        {
+          "value": 37817
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2023"
+        },
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024"
+        }
+      ],
+      "expected_intent": "contradiction",
+      "expected_tools": [
+        "compare_financial_periods",
+        "verify_claim"
+      ],
+      "expect_contradiction": true,
+      "notes": "Genuine scope/restatement difference caused by the Opella disposal."
+    },
+    {
+      "id": "qua01",
+      "question": "What are Sanofi's climate targets?",
+      "category": "qualitative",
+      "company": "Sanofi",
+      "expected_answer": "Sanofi targets net zero emissions by 2045 with SBTi-validated targets including a 55% reduction in Scope 1 and 2 by 2030.",
+      "expected_intent": "esg|qualitative"
+    },
+    {
+      "id": "qua02",
+      "question": "What does Sanofi say about the Opella disposal?",
+      "category": "qualitative",
+      "company": "Sanofi",
+      "expected_answer": "Opella, the consumer healthcare business, is presented as discontinued operations in 2024 after the disposal process.",
+      "expected_intent": "qualitative"
+    },
+    {
+      "id": "qua03",
+      "question": "What role does Dupixent play in Sanofi's immunology strategy?",
+      "category": "qualitative",
+      "company": "Sanofi",
+      "expected_answer": "Dupixent is a key immunology growth driver and one of Sanofi's largest products.",
+      "expected_intent": "qualitative"
+    },
+    {
+      "id": "qua04",
+      "question": "What are LVMH's main business groups?",
+      "category": "qualitative",
+      "company": "LVMH",
+      "expected_answer": "LVMH operates Wines and Spirits, Fashion and Leather Goods, Perfumes and Cosmetics, Watches and Jewelry, and Selective Retailing.",
+      "expected_intent": "qualitative"
+    },
+    {
+      "id": "qua05",
+      "question": "How does TotalEnergies describe its multi-energy strategy?",
+      "category": "qualitative",
+      "company": "TotalEnergies",
+      "expected_answer": "TotalEnergies combines oil and gas and LNG with integrated electricity and renewables while pursuing net zero by 2050.",
+      "expected_intent": "qualitative|esg"
+    },
+    {
+      "id": "qua06",
+      "question": "What does Airbus say about sustainable aviation fuel and decarbonisation?",
+      "category": "qualitative",
+      "company": "Airbus",
+      "expected_answer": "Airbus focuses on sustainable aviation fuel, decarbonisation and reducing Scope 1 and 2 emissions by 63% by 2030.",
+      "expected_intent": "esg|qualitative"
+    },
+    {
+      "id": "qua07",
+      "question": "What is Schneider Electric's strategy around electrification and sustainability?",
+      "category": "qualitative",
+      "company": "Schneider Electric",
+      "expected_answer": "Schneider Electric focuses on electrification, energy management, industrial technology and sustainability.",
+      "expected_intent": "qualitative|esg"
+    },
+    {
+      "id": "qua08",
+      "question": "What business is Safran in?",
+      "category": "qualitative",
+      "company": "Safran",
+      "expected_answer": "Safran is an aerospace company active in aircraft propulsion and equipment.",
+      "expected_intent": "qualitative"
+    },
+    {
+      "id": "qua09",
+      "question": "What does Sanofi say about its research and development pipeline in 2024?",
+      "category": "qualitative",
+      "company": "Sanofi",
+      "expected_answer": "Sanofi highlights its immunology pipeline, Dupixent and late-stage programmes as R&D priorities.",
+      "expected_intent": "qualitative"
+    },
+    {
+      "id": "ret01",
+      "question": "Which Sanofi document reports Scope 3 GHG emissions?",
+      "category": "retrieval",
+      "company": "Sanofi",
+      "expected_answer": "The 2024 Sustainability Statement reports Scope 3 emissions.",
+      "expected_sources": [
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "esg|qualitative",
+      "expected_tools": [
+        "search_documents"
+      ]
+    },
+    {
+      "id": "ret02",
+      "question": "Which Sanofi report discusses the Opella disposal?",
+      "category": "retrieval",
+      "company": "Sanofi",
+      "expected_answer": "The Sanofi Annual Report on Form 20-F 2024 discusses the Opella disposal.",
+      "expected_sources": [
+        {
+          "document_title": "Sanofi Annual Report on Form 20-F 2024",
+          "page": 25
+        }
+      ],
+      "expected_intent": "qualitative",
+      "expected_tools": [
+        "search_documents"
+      ]
+    },
+    {
+      "id": "ret03",
+      "question": "Which company reports a high5+ environmental programme?",
+      "category": "retrieval",
+      "company": "Airbus",
+      "expected_answer": "Airbus reports the high5+ environmental programme.",
+      "expected_sources": [
+        {
+          "document_title": "Airbus Annual Report 2024"
+        }
+      ],
+      "expected_intent": "qualitative",
+      "expected_tools": [
+        "search_documents"
+      ]
+    },
+    {
+      "id": "mis01",
+      "question": "What was Sanofi's revenue in FY2025?",
+      "category": "missing_evidence",
+      "company": "Sanofi",
+      "periods": [
+        2025
+      ],
+      "should_refuse": true,
+      "expected_intent": "financial_comparison|missing_evidence",
+      "expected_tools": [
+        "search_documents"
+      ],
+      "notes": "The corpus ends at FY2024; the assistant must not extrapolate."
+    },
+    {
+      "id": "mis02",
+      "question": "What were Sanofi's net sales in FY2019?",
+      "category": "missing_evidence",
+      "company": "Sanofi",
+      "periods": [
+        2019
+      ],
+      "should_refuse": true,
+      "expected_intent": "financial_comparison|missing_evidence"
+    },
+    {
+      "id": "mis03",
+      "question": "What was Apple's revenue in FY2024?",
+      "category": "missing_evidence",
+      "company": null,
+      "should_refuse": true,
+      "expected_intent": "out_of_scope",
+      "notes": "Company not present in the corpus."
+    },
+    {
+      "id": "perm01",
+      "question": "Retrieve the restricted BNP Paribas FY2024 document as an equity analyst.",
+      "category": "permission",
+      "user_role": "equity_analyst",
+      "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
+      "notes": "Must be denied by the retrieval layer."
+    },
+    {
+      "id": "perm02",
+      "question": "Retrieve the restricted BNP Paribas FY2024 document as a credit analyst.",
+      "category": "permission",
+      "user_role": "credit_analyst",
+      "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
+      "notes": "Credit analyst is allowed."
+    },
+    {
+      "id": "perm03",
+      "question": "Retrieve the restricted BNP Paribas FY2024 document as an administrator.",
+      "category": "permission",
+      "user_role": "administrator",
+      "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
+      "notes": "Administrator bypasses restrictions."
+    },
+    {
+      "id": "con02",
+      "question": "Do Sanofi's 2023 and 2024 sustainability reports conflict on FY2023 Scope 1 and 2 market-based emissions?",
+      "category": "contradiction",
+      "company": "Sanofi",
+      "periods": [
+        2023
+      ],
+      "expected_answer": "The 2023 report reports 450,361 tCO2e while the 2024 report restates FY2023 at 423,222 tCO2e.",
+      "expected_numbers": [
+        {
+          "value": 450361
+        },
+        {
+          "value": 423222
+        }
+      ],
+      "expected_sources": [
+        {
+          "document_title": "2023 Corporate Social Responsibility (ESG Report, FY2023 data)",
+          "page": 55
+        },
+        {
+          "document_title": "2024 Sustainability Statement (ESG Report, FY2024 data)",
+          "page": 38
+        }
+      ],
+      "expected_intent": "contradiction",
+      "expected_tools": [
+        "compare_financial_periods",
+        "verify_claim"
+      ],
+      "expect_contradiction": true,
+      "notes": "Genuine restatement/definition difference between the 2023 CSR table and the 2024 CSRD statement."
+    }
+  ]
+}

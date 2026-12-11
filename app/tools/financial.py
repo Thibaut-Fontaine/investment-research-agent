@@ -1,0 +1,398 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from app.schemas.research import VarianceOutput
+
+METRIC_ALIASES: dict[str, list[str]] = {
+    "revenue": [
+        "revenue", "revenues", "net sales", "total sales", "sales", "turnover",
+        "consolidated revenue", "total revenue", "net revenue",
+    ],
+    "net_income": [
+        "net income", "net profit", "profit for the year", "profit for the period",
+        "net income group share", "net income attributable", "net profit group share",
+        "profit attributable to owners", "net earnings",
+    ],
+    "operating_income": [
+        "operating income", "operating profit", "ebit", "recurring operating income",
+        "current operating income", "operating result",
+    ],
+    "ebitda": ["ebitda", "adjusted ebitda", "operating ebitda"],
+    "gross_margin": ["gross margin", "gross profit"],
+    "net_margin": ["net margin", "net profitability"],
+    "operating_margin": ["operating margin", "recurring operating margin"],
+    "eps": [
+        "earnings per share", "eps", "net income per share", "basic earnings per share",
+        "diluted earnings per share",
+    ],
+    "dividend": ["dividend per share", "dividend", "dividends"],
+    "capex": [
+        "capital expenditure", "capital expenditures", "capex", "investments in property",
+        "investment in property", "capital spending",
+    ],
+    "employees": [
+        "employees", "employee", "workforce", "headcount", "total employees",
+        "number of employees", "permanent employees", "staff",
+    ],
+    "scope1_2_emissions": [
+        "scope 1 and 2", "scope 1 & 2", "scope 1+2", "scope 1 and scope 2",
+        "scope 1 & scope 2", "direct and indirect emissions",
+    ],
+    "scope1_emissions": ["scope 1", "gross scope 1", "direct emissions"],
+    "scope2_emissions": ["scope 2", "indirect emissions"],
+    "scope3_emissions": ["scope 3", "scope 3 emissions", "value chain emissions"],
+    "energy_consumption": ["energy consumption", "energy use", "total energy"],
+    "renewable_electricity": [
+        "renewable electricity", "renewable energy", "electricity from renewable",
+    ],
+    "gender_diversity": [
+        "women in management", "gender diversity", "women representation",
+        "percentage of women", "women in leadership",
+    ],
+    "co2_emissions": [
+        "co2 emissions", "carbon emissions", "greenhouse gas emissions", "ghg emissions",
+        "carbon footprint",
+    ],
+    "rd_spending": ["research and development", "r&d", "r&d expenses", "research & development"],
+    "free_cash_flow": ["free cash flow", "operating free cash flow"],
+    "roce": ["return on capital employed", "roce"],
+    "roe": ["return on equity", "roe"],
+}
+
+METRIC_LABELS: dict[str, str] = {
+    "revenue": "Revenue",
+    "net_income": "Net income",
+    "operating_income": "Operating income",
+    "ebitda": "EBITDA",
+    "gross_margin": "Gross margin",
+    "net_margin": "Net margin",
+    "operating_margin": "Operating margin",
+    "eps": "Earnings per share",
+    "dividend": "Dividend per share",
+    "capex": "Capital expenditure",
+    "employees": "Employees",
+    "scope1_2_emissions": "Scope 1 and 2 emissions",
+    "scope1_emissions": "Scope 1 emissions",
+    "scope2_emissions": "Scope 2 emissions",
+    "scope3_emissions": "Scope 3 emissions",
+    "energy_consumption": "Energy consumption",
+    "renewable_electricity": "Renewable electricity",
+    "gender_diversity": "Gender diversity",
+    "co2_emissions": "CO2 emissions",
+    "rd_spending": "R&D spending",
+    "free_cash_flow": "Free cash flow",
+    "roce": "ROCE",
+    "roe": "ROE",
+}
+
+
+def normalize_metric(metric: str) -> str:
+    text = unicodedata.normalize("NFKD", metric.lower()).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^a-z0-9&+ ]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    for canonical, aliases in METRIC_ALIASES.items():
+        for alias in aliases:
+            if re.search(rf"\b{re.escape(alias)}\b", text):
+                return canonical
+    return text.replace(" ", "_")[:80]
+
+
+def metric_aliases(metric: str) -> tuple[str, list[str]]:
+    canonical = normalize_metric(metric)
+    return canonical, METRIC_ALIASES.get(canonical, [metric])
+
+
+def metric_label(metric: str) -> str:
+    canonical = normalize_metric(metric)
+    return METRIC_LABELS.get(canonical, metric)
+
+
+YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+NUMBER_RE = re.compile(
+    r"(?<![\w.])[-−–]?\(?\s*(?:[€$£¥]\s*)?\d[\d\s\u00a0.,']*(?:[.,]\d+)?\s*%?\s*\)?"
+)
+
+
+def parse_number(raw: str | None) -> float | None:
+    """Parse English/European formatted numbers, incl. parentheses negatives."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.lower() in {"-", "—", "–", "n.a.", "na", "n/a", "nil"}:
+        return None
+    negative = text.strip().startswith("(") and text.strip().endswith(")")
+    text = text.replace("(", "").replace(")", "")
+    text = re.sub(r"[€$£¥%'\s\u00a0]", "", text)
+    text = text.replace("−", "-").replace("–", "-")
+    if not text or not re.search(r"\d", text):
+        return None
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        parts = text.split(",")
+        if len(parts) == 2 and len(parts[1]) in (1, 2):
+            text = text.replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "." in text:
+        parts = text.split(".")
+        if len(parts) > 2:
+            text = "".join(parts)
+    try:
+        value = float(text)
+    except ValueError:
+        match = re.search(r"-?\d+(?:\.\d+)?", text)
+        if not match:
+            return None
+        value = float(match.group(0))
+    return -value if negative else value
+
+
+_CELL_NUMBER_RE = re.compile(
+    r"[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?"
+)
+
+
+_ROW_VALUE_RE = re.compile(
+    r"(?<![\w.])[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?(?!\s*%)"
+)
+
+
+def extract_row_values(text: str, *, is_scope: bool = False) -> list[float]:
+    """Values embedded in a merged table-row label.
+
+    Layout extraction sometimes merges the year columns into the label cell
+    ("Total net sales 43,070 42,997 +0.2% +5.3%"). This helper keeps candidate
+    values, drops percentages and reporting years, and ignores the 1/2/3 in
+    "Scope 1 and 2".
+    """
+    values: list[float] = []
+    for match in _ROW_VALUE_RE.finditer(text):
+        value = parse_number(match.group(0))
+        if value is None:
+            continue
+        if 2015 <= abs(value) <= 2030 and float(value).is_integer():
+            continue
+        if is_scope and abs(value) < 10:
+            continue
+        values.append(value)
+    return values
+
+
+def parse_cell_number(raw: str | None) -> float | None:
+    """Parse the first value in a table cell.
+
+    Annual-report tables often merge a value and a percentage into one cell
+    ("41,081 100.0%") because layout extraction loses a column boundary. Keep
+    the first number and ignore the percentage suffix.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    before_percent = text.split("%", 1)[0]
+    match = _CELL_NUMBER_RE.search(before_percent)
+    if not match:
+        return None
+    return parse_number(match.group(0))
+
+
+def extract_numbers(text: str) -> list[float]:
+    values: list[float] = []
+    for match in NUMBER_RE.finditer(text):
+        value = parse_number(match.group(0))
+        if value is not None:
+            values.append(value)
+    # Reporting years attached to labels (FY2022) are relevant context even
+    # though they are not financial amounts.
+    for year in re.findall(r"(?<!\d)(20[12]\d)(?!\d)", text):
+        value = float(year)
+        if value not in values:
+            values.append(value)
+    return values
+
+
+def numbers_match(a: float, b: float, tolerance: float = 0.01) -> bool:
+    if a == b:
+        return True
+    if abs(a - b) <= 1e-6:
+        return True
+    if abs(a) < 1e-9 or abs(b) < 1e-9:
+        return False
+    return abs(a - b) / max(abs(a), abs(b)) <= tolerance
+
+
+def detect_unit(text: str) -> tuple[str | None, str | None]:
+    """Best-effort unit/currency hints from headers or surrounding text."""
+    lowered = text.lower()
+    currency = None
+    for token, code in (("€", "EUR"), ("eur", "EUR"), ("$", "USD"), ("usd", "USD"), ("£", "GBP")):
+        if token in lowered:
+            currency = code
+            break
+    unit = None
+    if re.search(r"\b(tco2e|tco2|co2e)\b", lowered):
+        unit = "tCO2e"
+    elif re.search(r"\b(bn|billion|billions)\b", lowered):
+        unit = "billion"
+    elif re.search(r"\b(m|mn|million|millions)\b", lowered):
+        unit = "million"
+    elif re.search(r"\b(thousand|thousands|k)\b", lowered):
+        unit = "thousand"
+    elif "%" in text or re.search(r"\bpercent|percentage\b", lowered):
+        unit = "percent"
+    return unit, currency
+
+
+def extract_year_columns(header: list[str]) -> dict[int, list[int]]:
+    mapping: dict[int, list[int]] = {}
+    for idx, cell in enumerate(header):
+        years = [int(y) for y in YEAR_RE.findall(cell or "")]
+        if years:
+            mapping[idx] = years
+    return mapping
+
+
+def _cell_values(text: str) -> list[float]:
+    """All non-percentage numeric values in a table cell."""
+    return extract_row_values(text, is_scope=False)
+
+
+@dataclass
+class TableRowCandidate:
+    period: int
+    value: float
+    row_label: str
+    column_header: str
+    unit: str | None
+    currency: str | None
+    confidence: float
+
+
+def candidates_from_table(
+    columns: list[Any],
+    rows: list[Any],
+    *,
+    aliases: list[str],
+    periods: list[int],
+    caption: str | None = None,
+) -> list[TableRowCandidate]:
+    header = [str(c or "") for c in (columns or [])]
+    if not header and rows:
+        header = [str(c or "") for c in rows[0]]
+    year_columns = extract_year_columns(header)
+    if not year_columns:
+        return []
+    caption_unit, caption_currency = detect_unit(caption or "")
+    output: list[TableRowCandidate] = []
+    for row in rows:
+        cells = [str(c or "") for c in row]
+        if not cells:
+            continue
+        label = cells[0]
+        label_clean = re.sub(r"\s+", " ", label.lower().replace("&", " and "))
+        matched_aliases = [
+            a for a in aliases if re.search(rf"\b{re.escape(a.lower())}\b", label_clean)
+        ]
+        if not matched_aliases:
+            continue
+        produced = False
+        # Avoid section headers that have no numeric cells.
+        for col_idx, years in year_columns.items():
+            if col_idx >= len(cells):
+                continue
+            raw_value = cells[col_idx]
+            unit_text = " ".join([caption or "", header[0] if header else "", header[col_idx]])
+            unit, currency = detect_unit(unit_text)
+            if len(years) == 1:
+                period = years[0]
+                if periods and period not in periods:
+                    continue
+                value = parse_cell_number(raw_value)
+                if value is None:
+                    continue
+                output.append(
+                    TableRowCandidate(
+                        period=period,
+                        value=value,
+                        row_label=label,
+                        column_header=header[col_idx],
+                        unit=unit or caption_unit,
+                        currency=currency or caption_currency,
+                        confidence=0.9 if len(matched_aliases) == 1 else 0.8,
+                    )
+                )
+                produced = True
+                continue
+            # A single cell can contain several years and values (common in
+            # ESG summary tables). Reports list the most recent year first.
+            values = _cell_values(raw_value)
+            for value, period in zip(values, sorted(years, reverse=True), strict=False):
+                if periods and period not in periods:
+                    continue
+                output.append(
+                    TableRowCandidate(
+                        period=period,
+                        value=value,
+                        row_label=label,
+                        column_header=header[col_idx],
+                        unit=unit or caption_unit,
+                        currency=currency or caption_currency,
+                        confidence=0.65,
+                    )
+                )
+                produced = True
+        if produced or not year_columns:
+            continue
+        # Fallback for rows whose year cells were merged into the label cell.
+        is_scope = "scope" in label_clean
+        merged_values = extract_row_values(label, is_scope=is_scope)
+        ordered_years = [
+            year
+            for _, years in sorted(year_columns.items())
+            for year in sorted(years, reverse=True)
+        ]
+        for value, period in zip(merged_values, ordered_years, strict=False):
+            if periods and period not in periods:
+                continue
+            unit_text = " ".join([caption or "", header[0] if header else ""])
+            unit, currency = detect_unit(unit_text)
+            output.append(
+                TableRowCandidate(
+                    period=period,
+                    value=value,
+                    row_label=label,
+                    column_header=str(period),
+                    unit=unit or caption_unit,
+                    currency=currency or caption_currency,
+                    confidence=0.6,
+                )
+            )
+    return output
+
+
+def calculate_variance(
+    previous_value: float, current_value: float, decimals: int = 2
+) -> VarianceOutput:
+    absolute = round(current_value - previous_value, decimals)
+    if previous_value == 0:
+        percentage = None
+    else:
+        percentage = round((current_value - previous_value) / abs(previous_value) * 100, decimals)
+    if absolute > 0:
+        direction = "increase"
+    elif absolute < 0:
+        direction = "decrease"
+    else:
+        direction = "unchanged"
+    return VarianceOutput(
+        previous_value=previous_value,
+        current_value=current_value,
+        absolute_change=absolute,
+        percentage_change=percentage,
+        direction=direction,
+    )

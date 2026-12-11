@@ -17,3 +17,7 @@ frontend/.vite/
 .DS_Store
 coverage.xml
 htmlcov/
+*.egg-info/
+
+# TypeScript incremental build info
+*.tsbuildinfo

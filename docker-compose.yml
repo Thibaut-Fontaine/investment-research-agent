@@ -1,0 +1,71 @@
+name: investment-research-agent
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: ira-db
+    environment:
+      POSTGRES_USER: invest
+      POSTGRES_PASSWORD: invest
+      POSTGRES_DB: invest
+    ports:
+      - "5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U invest -d invest"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ira-api
+    environment:
+      DATABASE_URL: postgresql+psycopg2://invest:invest@db:5432/invest
+      DATA_DIR: /app/data
+      AUTO_INIT_DB: "true"
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      DEMO_MODE: ${DEMO_MODE:-true}
+      AUTH_MODE: api_key
+      DEMO_EQUITY_KEY: ${DEMO_EQUITY_KEY:-equity-demo-key}
+      DEMO_ESG_KEY: ${DEMO_ESG_KEY:-esg-demo-key}
+      DEMO_CREDIT_KEY: ${DEMO_CREDIT_KEY:-credit-demo-key}
+      DEMO_ADMIN_KEY: ${DEMO_ADMIN_KEY:-admin-demo-key}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
+      LLM_TEMPERATURE: "0"
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-fastembed}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      TABLE_EXTRACTION_COMPANIES: '${TABLE_EXTRACTION_COMPANIES:-["Sanofi"]}'
+      DENSE_EMBEDDING_COMPANIES: '${DENSE_EMBEDDING_COMPANIES:-["Sanofi"]}'
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-investment-research-agent}
+      CORS_ORIGINS: '["http://localhost:3000","http://localhost:5173"]'
+    ports:
+      - "8000:8000"
+    volumes:
+      - agent_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    container_name: ira-web
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  agent_data:
