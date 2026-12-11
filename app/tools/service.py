@@ -13,6 +13,8 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from app.core.security import can_access_document
 from app.db.models import Document, FinancialFact, TableRecord, User, UserRole
+from app.lightrag.base import GraphRetriever
+from app.lightrag.visibility import filter_sources
 from app.retrieval.service import retrieve_evidence, search_documents
 from app.schemas.research import (
     CheckPermissionInput,
@@ -22,10 +24,15 @@ from app.schemas.research import (
     ExtractTablesInput,
     ExtractTablesOutput,
     FactCandidate,
+    GraphContext,
+    GraphContextItem,
+    GraphSource,
+    LightRAGQueryInput,
     RetrieveEvidenceInput,
     RetrieveEvidenceOutput,
     SearchDocumentsInput,
     SearchDocumentsOutput,
+    SearchFilters,
     ToolCallTrace,
     VarianceInput,
     VarianceOutput,
@@ -71,6 +78,45 @@ def _plausible_label(metric: str, label: str) -> bool:
     return True
 
 
+def default_graph_backend(
+    db: Session, user: User, settings: Settings
+) -> GraphRetriever | None:
+    """Safe default factory: no import and no work unless the feature is on."""
+    if not settings.lightrag_enabled:
+        return None
+    from app.lightrag.service import LightRAGService
+
+    return LightRAGService(settings=settings, db=db, user=user)
+
+
+def _filters_active(filters: SearchFilters) -> bool:
+    return bool(
+        filters.company
+        or filters.companies
+        or filters.doc_types
+        or filters.fiscal_years
+        or filters.document_ids
+    )
+
+
+def _apply_graph_filters(
+    sources: list[GraphSource], filters: SearchFilters
+) -> list[GraphSource]:
+    selected = sources
+    if filters.company:
+        selected = [s for s in selected if s.company == filters.company]
+    if filters.companies:
+        selected = [s for s in selected if s.company in filters.companies]
+    if filters.doc_types:
+        selected = [s for s in selected if s.doc_type in filters.doc_types]
+    if filters.fiscal_years:
+        selected = [s for s in selected if s.fiscal_year in filters.fiscal_years]
+    if filters.document_ids:
+        wanted = set(filters.document_ids)
+        selected = [s for s in selected if s.document_id in wanted]
+    return selected
+
+
 class ToolRunner:
     """Executes typed tools and records a trace for each call."""
 
@@ -79,11 +125,17 @@ class ToolRunner:
         db: Session,
         user: User,
         settings: Settings | None = None,
+        *,
+        graph: GraphRetriever | None = None,
+        graph_factory: Callable[[Session, User, Settings], GraphRetriever | None]
+        | None = None,
     ) -> None:
         self.db = db
         self.user = user
         self.settings = settings or get_settings()
         self.traces: list[ToolCallTrace] = []
+        self._graph = graph
+        self._graph_factory = graph_factory or default_graph_backend
 
     def _execute(
         self,
@@ -143,6 +195,105 @@ class ToolRunner:
             lambda r: {
                 "results": len(r.results),
                 "denied_documents": len(r.denied_document_ids),
+            },
+        )
+
+    def lightrag_query(self, payload: LightRAGQueryInput) -> GraphContext:
+        """Optional knowledge-graph retrieval; degrades instead of raising."""
+
+        def run() -> GraphContext:
+            started = time.perf_counter()
+
+            def finish(**overrides) -> GraphContext:
+                values = {
+                    "query": payload.query,
+                    "mode": payload.mode,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                }
+                values.update(overrides)
+                return GraphContext(**values)
+
+            backend = self._graph
+            if backend is None and self._graph_factory is not None:
+                backend = self._graph_factory(self.db, self.user, self.settings)
+            if backend is None:
+                return finish(
+                    degraded=True,
+                    note="LightRAG is disabled or not configured.",
+                )
+            try:
+                result = backend.query(
+                    payload.query, limit=payload.limit, mode=payload.mode
+                )
+            except Exception as exc:  # noqa: BLE001 - the tool must never crash
+                logger.warning("lightrag query failed", exc_info=exc)
+                return finish(
+                    degraded=True,
+                    note=f"LightRAG query failed: {exc}",
+                )
+
+            visible = filter_sources(self.db, self.user, result.sources)
+            dropped = len(result.sources) - len(visible)
+            filtered = _apply_graph_filters(visible, payload.filters)
+            restricted = dropped > 0 or _filters_active(payload.filters)
+
+            items: list[GraphContextItem] = []
+            if not restricted:
+                items.extend(
+                    GraphContextItem(
+                        kind="entity", label=entity.name, text=entity.description
+                    )
+                    for entity in result.entities
+                )
+                items.extend(
+                    GraphContextItem(
+                        kind="relation",
+                        label=f"{relation.source} -> {relation.target}",
+                        text=relation.description,
+                    )
+                    for relation in result.relations
+                )
+            items.extend(
+                GraphContextItem(
+                    kind="passage",
+                    label=(
+                        f"{source.document_title} p.{source.page_number}"
+                        if source.page_number is not None
+                        else source.document_title
+                    ),
+                    text=source.excerpt,
+                )
+                for source in filtered
+            )
+
+            notes: list[str] = []
+            if result.note:
+                notes.append(result.note)
+            if dropped:
+                notes.append(
+                    f"{dropped} source(s) withheld by role-based access control."
+                )
+            elif _filters_active(payload.filters):
+                notes.append(
+                    "Graph text omitted because metadata filters narrow the result set."
+                )
+            return finish(
+                mode=result.mode or payload.mode,
+                context="" if restricted else result.context,
+                items=items,
+                sources=filtered,
+                degraded=result.degraded,
+                note=" ".join(notes) or None,
+            )
+
+        return self._execute(
+            "lightrag_query",
+            payload,
+            run,
+            lambda r: {
+                "sources": len(r.sources),
+                "items": len(r.items),
+                "degraded": r.degraded,
             },
         )
 
@@ -495,6 +646,12 @@ TOOL_DESCRIPTIONS: dict[str, tuple[type[BaseModel], str]] = {
     "check_document_permissions": (
         CheckPermissionInput,
         "Check whether a user role may access a document.",
+    ),
+    "lightrag_query": (
+        LightRAGQueryInput,
+        "Knowledge-graph retrieval over the optional indexed report corpus. "
+        "Returns entity/relation context plus page-cited sources; degrades to an "
+        "empty result when the graph index is disabled or unavailable.",
     ),
 }
 

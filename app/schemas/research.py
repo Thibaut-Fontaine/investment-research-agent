@@ -51,12 +51,38 @@ class GraphQueryResult(BaseModel):
     duration_ms: float = 0.0
 
 
+class GraphContextItem(BaseModel):
+    kind: Literal["entity", "relation", "passage"]
+    label: str
+    text: str = ""
+
+
+class GraphContext(BaseModel):
+    """Tool output: graph items plus page-cited sources."""
+
+    query: str
+    mode: str = "off"
+    context: str = ""
+    items: list[GraphContextItem] = Field(default_factory=list)
+    sources: list[GraphSource] = Field(default_factory=list)
+    degraded: bool = False
+    note: str | None = None
+    duration_ms: float = 0.0
+
+
 class SearchFilters(BaseModel):
     company: str | None = None
     companies: list[str] = Field(default_factory=list)
     doc_types: list[DocumentType] = Field(default_factory=list)
     fiscal_years: list[int] = Field(default_factory=list)
     document_ids: list[UUID] = Field(default_factory=list)
+
+
+class LightRAGQueryInput(BaseModel):
+    query: str = Field(min_length=2, max_length=1000)
+    limit: int = Field(default=5, ge=1, le=25)
+    mode: Literal["local", "global", "hybrid", "naive", "mix"] = "hybrid"
+    filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
 class EvidenceItem(BaseModel):

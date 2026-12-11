@@ -38,14 +38,19 @@ def _document_is_visible(
     return allowed
 
 
-def enforce_visibility(result: GraphQueryResult, db: Any, user: Any) -> GraphQueryResult:
-    """Drop every source (and graph fact) the current user may not read."""
+def filter_sources(db: Any, user: Any, sources: list[Any]) -> list[Any]:
+    """Return only the sources whose document the user may read."""
     cache: dict[UUID, bool] = {}
-    visible_sources = [
+    return [
         source
-        for source in result.sources
+        for source in sources
         if _document_is_visible(db, user, source.document_id, cache)
     ]
+
+
+def enforce_visibility(result: GraphQueryResult, db: Any, user: Any) -> GraphQueryResult:
+    """Drop every source (and graph fact) the current user may not read."""
+    visible_sources = filter_sources(db, user, result.sources)
     dropped_sources = len(result.sources) - len(visible_sources)
     visible_paths = {source.file_path for source in visible_sources if source.file_path}
     denied_paths = {
