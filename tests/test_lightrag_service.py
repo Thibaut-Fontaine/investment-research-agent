@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
+
 from app.core.config import Settings
 from app.db.models import DocumentType, UserRole
 from app.lightrag.mapping import result_from_query_data
@@ -297,3 +299,80 @@ def test_lightrag_query_failure_degrades_instead_of_raising(tmp_path, monkeypatc
 
     assert result.degraded is True
     assert "storage unavailable" in (result.note or "")
+
+
+class _FakeCompletions:
+    """Stand-in for ``AsyncOpenAI.chat.completions`` that records the request."""
+
+    def __init__(self, *, content: str, finish_reason: str) -> None:
+        self.content = content
+        self.finish_reason = finish_reason
+        self.requests: list[dict] = []
+
+    async def create(self, **kwargs):  # noqa: ANN003, ANN201
+        self.requests.append(kwargs)
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason=self.finish_reason,
+                    message=SimpleNamespace(content=self.content),
+                )
+            ],
+            usage=SimpleNamespace(
+                completion_tokens_details=SimpleNamespace(reasoning_tokens=8192)
+            ),
+        )
+
+
+class _FakeClient:
+    def __init__(self, completions: _FakeCompletions) -> None:
+        self.chat = SimpleNamespace(completions=completions)
+
+
+def test_llm_requests_enough_output_tokens_for_reasoning_models(tmp_path):
+    """The adapter must budget output tokens for a reasoning model.
+
+    Regression: a 2000-token cap was entirely consumed by reasoning on a real
+    Sanofi 20-F chunk (finish_reason=length, empty content), so LightRAG
+    silently indexed documents with an empty graph.
+    """
+    from app.lightrag import service as service_module
+
+    completions = _FakeCompletions(content="entity<|#|>Sanofi<|#|>Organization", finish_reason="stop")
+    engine = service_module.RagEngine(
+        _settings(tmp_path, llm_api_key="test-key", llm_model="deepseek-flash")
+    )
+    engine._client = _FakeClient(completions)
+
+    import asyncio
+
+    text = asyncio.run(engine._llm("Extract entities", system_prompt="You are a specialist."))
+
+    assert text.startswith("entity<|#|>Sanofi")
+    request = completions.requests[0]
+    assert request["max_tokens"] >= 16384
+    assert request["temperature"] == 0.0
+    assert request["messages"][0] == {
+        "role": "system",
+        "content": "You are a specialist.",
+    }
+
+
+def test_llm_raises_on_truncated_empty_completion(tmp_path):
+    """An empty completion must fail loudly, never index an empty graph."""
+    from app.lightrag import service as service_module
+
+    completions = _FakeCompletions(content="", finish_reason="length")
+    engine = service_module.RagEngine(
+        _settings(tmp_path, llm_api_key="test-key", llm_model="deepseek-flash")
+    )
+    engine._client = _FakeClient(completions)
+
+    import asyncio
+
+    with pytest.raises(RuntimeError) as excinfo:
+        asyncio.run(engine._llm("Extract entities"))
+
+    message = str(excinfo.value)
+    assert "empty completion" in message
+    assert "finish_reason=length" in message

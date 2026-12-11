@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 CHUNK_TOKEN_SIZE = 3000  # larger than any 1200-character stored chunk
 EMBEDDING_MAX_TOKENS = 512
 ENGINE_START_TIMEOUT = 120.0
-MAX_OUTPUT_TOKENS = 2000
+MAX_OUTPUT_TOKENS = 16384
 
 _ENGINES: dict[tuple[str, str], "RagEngine"] = {}
 _ENGINES_LOCK = threading.Lock()
@@ -230,7 +230,32 @@ class RagEngine:
         if kwargs.get("response_format"):
             request["response_format"] = kwargs["response_format"]
         response = await self._client.chat.completions.create(**request)
-        return response.choices[0].message.content or ""
+        choice = response.choices[0]
+        content = choice.message.content or ""
+        if not content:
+            # A reasoning model can spend the whole output budget on hidden
+            # reasoning and return an empty completion (finish_reason=length).
+            # LightRAG would then "index" a document with an empty graph and
+            # log only a missing-delimiter warning, so fail loudly instead.
+            usage = getattr(response, "usage", None)
+            reasoning = getattr(
+                getattr(usage, "completion_tokens_details", None),
+                "reasoning_tokens",
+                None,
+            )
+            raise RuntimeError(
+                "LLM returned an empty completion "
+                f"(finish_reason={getattr(choice, 'finish_reason', None)}, "
+                f"reasoning_tokens={reasoning}, max_tokens={MAX_OUTPUT_TOKENS}); "
+                "the model likely exhausted its output budget on reasoning. "
+                "Raise MAX_OUTPUT_TOKENS or use a non-reasoning model."
+            )
+        if getattr(choice, "finish_reason", None) == "length":
+            logger.warning(
+                "LLM response hit the output token limit; graph extraction may be partial",
+                extra={"max_tokens": MAX_OUTPUT_TOKENS},
+            )
+        return content
 
     # -- indexing ----------------------------------------------------------
     def insert_documents(self, ids: list[str], texts: list[str], paths: list[str]) -> int:
