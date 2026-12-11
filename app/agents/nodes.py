@@ -833,12 +833,17 @@ def verify_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
 
 def _normalize_label(label: str) -> str:
     text = label.lower().replace("&", " and ")
+    # Scope categories are part of the metric identity ("Scope 1" != "Scope 2");
+    # every other standalone digit is a footnote marker ("Revenue (2)").
+    keep_scope_digits = "scope" in text
 
     def _strip_value(match: re.Match[str]) -> str:
         token = match.group(0)
         # Remove monetary/numeric values and years, but keep single digits used
-        # in labels such as "Scope 1" and "Scope 2".
+        # in Scope labels.
         if len(token) >= 4 or "." in token:
+            return " "
+        if not keep_scope_digits:
             return " "
         return token
 
@@ -878,28 +883,20 @@ def _detect_numeric_contradictions(
             best: tuple[float, FactCandidate, FactCandidate] | None = None
             for i in range(len(docs)):
                 for j in range(i + 1, len(docs)):
-                    a = _canonical_candidate(docs[i][0])
-                    b = _canonical_candidate(docs[j][0])
-                    if a is None or b is None:
-                        continue
-                    va, unit_a, cur_a = a
-                    vb, unit_b, cur_b = b
-                    if cur_a and cur_b and cur_a != cur_b:
-                        continue
-                    if unit_a != unit_b:
-                        # A merged table row often loses its unit. If only one
-                        # side has a unit, compare the raw values; never compare
-                        # percentages with absolute values.
-                        if "percent" in {unit_a, unit_b}:
+                    # A document can hold several rows for the same label
+                    # (headline table, restated table). Compare every pair
+                    # instead of only the first candidate per document.
+                    for ca in docs[i]:
+                        a = _canonical_candidate(ca)
+                        if a is None:
                             continue
-                        if unit_a != "raw" and unit_b != "raw":
-                            continue
-                    diff = abs(va - vb)
-                    rel = diff / max(abs(va), abs(vb), 1e-9)
-                    if diff > max(0.5, 0.01 * max(abs(va), abs(vb))) and (
-                        best is None or rel > best[0]
-                    ):
-                        best = (rel, docs[i][0], docs[j][0])
+                        for cb in docs[j]:
+                            b = _canonical_candidate(cb)
+                            if b is None:
+                                continue
+                            rel = _relative_difference(a, b)
+                            if rel is not None and (best is None or rel > best[0]):
+                                best = (rel, ca, cb)
             if best is None:
                 continue
             rel, ca, cb = best
@@ -948,6 +945,49 @@ def _canonical_candidate(candidate: FactCandidate) -> tuple[float, str, str | No
     if unit in _UNIT_SCALE:
         return candidate.value * _UNIT_SCALE[unit], "million", candidate.currency
     return candidate.value, unit or "raw", candidate.currency
+
+
+# Raw (unitless) values can be in units, thousands or millions. Try the
+# multipliers that map a raw value onto a scaled counterpart and keep the one
+# that makes the two figures closest.
+_RAW_SCALES = (1.0, 1000.0, 0.001)
+
+
+def _relative_difference(
+    a: tuple[float, str, str | None], b: tuple[float, str, str | None]
+) -> float | None:
+    """Relative difference between two canonical values, or None when the pair
+    is not a genuine contradiction.
+
+    A merged table row often loses its unit. When only one side carries a known
+    scale, rescale the raw value instead of assuming it shares that unit; only
+    a difference beyond 1% (+ a rounding floor) is a genuine contradiction.
+    """
+    va, unit_a, cur_a = a
+    vb, unit_b, cur_b = b
+    if cur_a and cur_b and cur_a != cur_b:
+        return None
+    if unit_a == unit_b:
+        diff = abs(va - vb)
+        if diff <= max(0.5, 0.01 * max(abs(va), abs(vb))):
+            return None
+        return diff / max(abs(va), abs(vb), 1e-9)
+    if "percent" in {unit_a, unit_b}:
+        return None
+    if unit_a == "raw" and unit_b == "million":
+        raw, known = va, vb
+    elif unit_b == "raw" and unit_a == "million":
+        raw, known = vb, va
+    else:
+        # Unknown units cannot be rescaled; never guess a comparison.
+        return None
+    diff, adjusted = min(
+        ((abs(raw * factor - known), raw * factor) for factor in _RAW_SCALES),
+        key=lambda pair: pair[0],
+    )
+    if diff <= max(0.5, 0.01 * max(abs(adjusted), abs(known))):
+        return None
+    return diff / max(abs(adjusted), abs(known), 1e-9)
 
 
 LLM_CONTRADICTION_SYSTEM = """You compare passages from corporate reports for a research analyst.
