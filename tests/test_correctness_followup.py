@@ -48,8 +48,6 @@ from app.schemas.research import (
 from app.services.research_service import ask_question
 from app.tools.service import ToolRunner
 
-pytestmark = pytest.mark.integration
-
 
 def _candidate(
     value: float,
@@ -239,6 +237,7 @@ def _ctx(db_session, user, **overrides) -> ResearchContext:
     return ResearchContext(**base)
 
 
+@pytest.mark.integration
 def test_near_value_cannot_be_confirmed_from_the_stored_table(db_session, users):
     admin = users[UserRole.ADMINISTRATOR]
     document, chunk, table = _add_table_source(
@@ -271,6 +270,7 @@ def test_near_value_cannot_be_confirmed_from_the_stored_table(db_session, users)
     assert ctx.evidence == []
 
 
+@pytest.mark.integration
 def test_exact_value_is_confirmed_from_the_stored_table(db_session, users):
     admin = users[UserRole.ADMINISTRATOR]
     document, chunk, table = _add_table_source(
@@ -309,6 +309,7 @@ def test_exact_value_is_confirmed_from_the_stored_table(db_session, users):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_candidate_evidence_denies_a_restricted_document(db_session, users):
     credit = users[UserRole.CREDIT_ANALYST]
     document, chunk, table = _add_table_source(
@@ -346,6 +347,7 @@ def test_candidate_evidence_denies_a_restricted_document(db_session, users):
     assert _candidate_evidence(credit_ctx, candidate) is not None
 
 
+@pytest.mark.integration
 def test_restricted_document_never_appears_in_answer_citations(
     db_session, users, synthetic_pdfs
 ):
@@ -378,6 +380,7 @@ def test_restricted_document_never_appears_in_answer_citations(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_company_filter_rejects_like_wildcards(db_session, users, ingested_corpus):
     runner = ToolRunner(db_session, users[UserRole.ADMINISTRATOR])
     for company in ("Schneider%", "Schneider_Electric", "Schneider Electric%"):
@@ -387,6 +390,7 @@ def test_company_filter_rejects_like_wildcards(db_session, users, ingested_corpu
             )
 
 
+@pytest.mark.integration
 def test_company_filter_is_an_exact_case_insensitive_match(
     db_session, users, ingested_corpus
 ):

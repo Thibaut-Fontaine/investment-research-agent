@@ -1023,6 +1023,11 @@ def _normalize_label(label: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+#: A gap this large is more likely a restatement or a different scope than a
+#: rounding artefact, so the description says so. Smaller gaps stay neutral.
+_RESTATEMENT_HINT_THRESHOLD = 0.05
+
+
 def _detect_numeric_contradictions(
     candidates_by_metric: dict[str, list[FactCandidate]],
     ctx: ResearchContext | None = None,
@@ -1053,12 +1058,8 @@ def _detect_numeric_contradictions(
                     # instead of only the first candidate per document.
                     for ca in docs[i]:
                         a = _canonical_candidate(ca, metric)
-                        if a is None:
-                            continue
                         for cb in docs[j]:
                             b = _canonical_candidate(cb, metric)
-                            if b is None:
-                                continue
                             rel = _relative_difference(a, b)
                             if rel is not None and (best is None or rel > best[0]):
                                 best = (rel, ca, cb)
@@ -1075,7 +1076,11 @@ def _detect_numeric_contradictions(
                         f"Sources report different values for '{label}' in FY{period}: "
                         f"{ca.value:g} ({ca.document_title}, p.{ca.page_number}) vs "
                         f"{cb.value:g} ({cb.document_title}, p.{cb.page_number})."
-                        + (" Possible restatement or unit difference." if rel > 1 else "")
+                        + (
+                            " Possible restatement or scope difference."
+                            if rel > _RESTATEMENT_HINT_THRESHOLD
+                            else ""
+                        )
                     ),
                     source_a=SourceRef(
                         document_id=ca.document_id,
