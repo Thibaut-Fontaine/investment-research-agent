@@ -166,7 +166,13 @@ _CELL_NUMBER_RE = re.compile(
 
 
 _ROW_VALUE_RE = re.compile(
-    r"(?<![\w.])[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?(?!\s*%)"
+    r"(?<![\w.])[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?"
+    # A percent sign must discard its whole number, never a prefix of it. The
+    # three guards reject a match that leaves number material behind:
+    #   (?![\d,.'\u00a0])        "20%"  -> not "2"
+    #   (?!\s*%)                 "0.2 %" -> not "0"
+    #   (?!\s*[.,'\u00a0]\s*\d)  "3 . 8 %" -> not "3" at a spaced separator
+    r"(?![\d,.'\u00a0])(?!\s*%)(?!\s*[.,'\u00a0]\s*\d)"
 )
 
 
