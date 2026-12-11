@@ -269,6 +269,13 @@ def _cell_values(text: str) -> list[float]:
     return extract_row_values(text, is_scope=False)
 
 
+# A table value cell holds only a number, optional sign/parentheses, an
+# optional currency symbol and separators. Anything with words is prose.
+_VALUE_CELL_RE = re.compile(
+    r"^[\s\u00a0]*[-−–+]?[\s\u00a0]*\(?[\s\u00a0]*[€$£¥]?[\s\u00a0]*[\d.,'\u00a0 ]+\)?[\s\u00a0]*$"
+)
+
+
 def _normalized_label(cell: str) -> str:
     return re.sub(r"\s+", " ", str(cell or "").lower().replace("&", " and "))
 
@@ -332,12 +339,14 @@ def _transposed_candidates(
         text = str(cell or "").strip()
         if not text:
             continue
-        cell_values = _cell_values(text)
-        if not cell_values:
-            if "%" in text:
-                # Growth / percentage column, not a reporting year.
-                continue
+        if "%" in text:
+            # Growth / percentage column, not a reporting year.
+            continue
+        if not _VALUE_CELL_RE.match(text):
+            # Narrative text or footnote markers: the column alignment of this
+            # row is not a table row, so mapping values would be a guess.
             return []
+        cell_values = _cell_values(text)
         if len(cell_values) != 1:
             return []
         values.append(cell_values[0])
@@ -387,68 +396,78 @@ def candidates_from_table(
             continue
         label = cells[label_idx]
         label_clean = _normalized_label(label)
-        if label_idx in year_columns:
-            output.extend(
-                _transposed_candidates(
-                    cells,
-                    label_idx=label_idx,
-                    label=label,
-                    year_columns=year_columns,
-                    header=header,
-                    periods=periods,
-                    caption_unit=caption_unit,
-                    caption_currency=caption_currency,
-                    caption=caption,
-                )
-            )
-            continue
         produced = False
-        # Avoid section headers that have no numeric cells.
-        for col_idx, years in year_columns.items():
-            if col_idx >= len(cells):
-                continue
-            raw_value = cells[col_idx]
-            unit_text = " ".join([caption or "", header[0] if header else "", header[col_idx]])
-            unit, currency = detect_unit(unit_text)
-            if len(years) == 1:
-                period = years[0]
-                if periods and period not in periods:
+        if label_idx in year_columns:
+            transposed = _transposed_candidates(
+                cells,
+                label_idx=label_idx,
+                label=label,
+                year_columns=year_columns,
+                header=header,
+                periods=periods,
+                caption_unit=caption_unit,
+                caption_currency=caption_currency,
+                caption=caption,
+            )
+            output.extend(transposed)
+            produced = bool(transposed)
+        else:
+            # Avoid section headers that have no numeric cells.
+            for col_idx, years in year_columns.items():
+                if col_idx >= len(cells):
                     continue
-                value = parse_cell_number(raw_value)
-                if value is None:
+                raw_value = cells[col_idx]
+                if label_idx != 0 and not _VALUE_CELL_RE.match(raw_value.strip()):
+                    # The label was not in the first column, so a prose cell
+                    # here means this is not a reliable table row.
                     continue
-                output.append(
-                    TableRowCandidate(
-                        period=period,
-                        value=value,
-                        row_label=label,
-                        column_header=header[col_idx],
-                        unit=unit or caption_unit,
-                        currency=currency or caption_currency,
-                        confidence=0.9 if len(matched_aliases) == 1 else 0.8,
-                    )
+                unit_text = " ".join(
+                    [caption or "", header[0] if header else "", header[col_idx]]
                 )
-                produced = True
-                continue
-            # A single cell can contain several years and values (common in
-            # ESG summary tables). Reports list the most recent year first.
-            values = _cell_values(raw_value)
-            for value, period in zip(values, sorted(years, reverse=True), strict=False):
-                if periods and period not in periods:
-                    continue
-                output.append(
-                    TableRowCandidate(
-                        period=period,
-                        value=value,
-                        row_label=label,
-                        column_header=header[col_idx],
-                        unit=unit or caption_unit,
-                        currency=currency or caption_currency,
-                        confidence=0.65,
+                unit, currency = detect_unit(unit_text)
+                if len(years) == 1:
+                    period = years[0]
+                    if periods and period not in periods:
+                        continue
+                    value = parse_cell_number(raw_value)
+                    if value is None:
+                        continue
+                    output.append(
+                        TableRowCandidate(
+                            period=period,
+                            value=value,
+                            row_label=label,
+                            column_header=header[col_idx],
+                            unit=unit or caption_unit,
+                            currency=currency or caption_currency,
+                            confidence=0.9 if len(matched_aliases) == 1 else 0.8,
+                        )
                     )
-                )
-                produced = True
+                    produced = True
+                    continue
+                # A single cell can contain several years and values (common in
+                # ESG summary tables). Reports list the most recent year first.
+                values = _cell_values(raw_value)
+                for value, period in zip(values, sorted(years, reverse=True), strict=False):
+                    if periods and period not in periods:
+                        continue
+                    output.append(
+                        TableRowCandidate(
+                            period=period,
+                            value=value,
+                            row_label=label,
+                            column_header=header[col_idx],
+                            unit=unit or caption_unit,
+                            currency=currency or caption_currency,
+                            confidence=0.65,
+                        )
+                    )
+                    produced = True
         if produced or not year_columns:
+            continue
+        if label_idx != 0:
+            # The label was found outside the first column, so values merged
+            # into the label cell cannot be mapped to years reliably.
             continue
         # Fallback for rows whose year cells were merged into the label cell.
         is_scope = "scope" in label_clean
