@@ -24,6 +24,10 @@ dependencies = [
   "openai>=1.51,<2",
   "httpx>=0.27,<1",
   "tenacity>=8.5,<10",
+  # Optional graph layer, disabled by default (LIGHTRAG_ENABLED=false).
+  # 1.5.7 is the last release supporting Python 3.10; do not bump to 1.5.8+
+  # without raising requires-python.
+  "lightrag-hku==1.5.7",
 ]
 
 [project.optional-dependencies]

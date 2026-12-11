@@ -1,4 +1,6 @@
 from functools import lru_cache
+from importlib.util import find_spec
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -79,6 +81,22 @@ class Settings(BaseSettings):
     langsmith_project: str = "investment-research-agent"
     langsmith_endpoint: str = "https://api.smith.langchain.com"
 
+    # Optional LightRAG knowledge-graph index (disabled by default; the
+    # package is only imported when a graph query is actually attempted).
+    lightrag_enabled: bool = False
+    lightrag_dir: str = "./data/lightrag"
+    lightrag_workspace: str = "investment_research"
+    lightrag_companies: list[str] = Field(default_factory=lambda: ["Sanofi"])
+    lightrag_max_chunks: int = Field(default=250, ge=1, le=5000)
+    lightrag_mode: Literal["local", "global", "hybrid", "naive", "mix"] = "hybrid"
+    lightrag_gleaning: int = Field(default=0, ge=0, le=2)
+    lightrag_max_async: int = Field(default=2, ge=1, le=16)
+    lightrag_top_k: int = Field(default=10, ge=1, le=100)
+    lightrag_chunk_top_k: int = Field(default=10, ge=1, le=100)
+    lightrag_max_context_tokens: int = Field(default=8000, ge=256)
+    lightrag_query_timeout: float = 60.0
+    lightrag_index_timeout: float = 3600.0
+
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"])
     evaluation_top_k: int = 5
 
@@ -97,6 +115,25 @@ class Settings(BaseSettings):
     @property
     def table_keyword_list(self) -> list[str]:
         return [k.strip().lower() for k in self.table_page_keywords.split("|") if k.strip()]
+
+    @property
+    def lightrag_index_dir(self) -> Path:
+        """Directory holding one workspace's LightRAG storages and source map."""
+        return Path(self.lightrag_dir) / self.lightrag_workspace
+
+    @property
+    def lightrag_source_map_path(self) -> Path:
+        return self.lightrag_index_dir / "source_map.json"
+
+    @property
+    def lightrag_configured(self) -> bool:
+        """True only when the feature is enabled, an index exists and the
+        optional dependency is importable. Never imports the package itself."""
+        if not self.lightrag_enabled:
+            return False
+        if not self.lightrag_source_map_path.is_file():
+            return False
+        return find_spec("lightrag") is not None
 
 
 @lru_cache

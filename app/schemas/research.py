@@ -7,6 +7,50 @@ from pydantic import BaseModel, Field
 from app.db.models import DocumentType
 
 
+class GraphSource(BaseModel):
+    """Page-cited provenance for one knowledge-graph retrieval hit."""
+
+    chunk_id: UUID | None = None
+    document_id: UUID
+    page_number: int | None = None
+    document_title: str
+    company: str
+    fiscal_year: int
+    doc_type: DocumentType
+    excerpt: str = ""
+    file_path: str | None = None
+
+
+class GraphEntity(BaseModel):
+    name: str
+    entity_type: str = "UNKNOWN"
+    description: str = ""
+    source_paths: list[str] = Field(default_factory=list)
+
+
+class GraphRelation(BaseModel):
+    source: str
+    target: str
+    description: str = ""
+    source_paths: list[str] = Field(default_factory=list)
+
+
+class GraphQueryResult(BaseModel):
+    """Raw adapter result, before it is projected onto the tool surface."""
+
+    query: str
+    mode: str
+    context: str = ""
+    entities: list[GraphEntity] = Field(default_factory=list)
+    relations: list[GraphRelation] = Field(default_factory=list)
+    sources: list[GraphSource] = Field(default_factory=list)
+    unmapped_paths: list[str] = Field(default_factory=list)
+    dropped_source_count: int = 0
+    degraded: bool = False
+    note: str | None = None
+    duration_ms: float = 0.0
+
+
 class SearchFilters(BaseModel):
     company: str | None = None
     companies: list[str] = Field(default_factory=list)

@@ -51,7 +51,7 @@ def _chunk(document, page=42, index=3):
 
 
 def _populate(tmp_path: Path, *pairs):
-    source_map = SourceMap(embedding_model="all-MiniLM-L6-v2", embedding_dim=384)
+    source_map = SourceMap(embedding_model="sentence-transformers/all-MiniLM-L6-v2", embedding_dim=384)
     paths = []
     for document, chunk in pairs:
         path = build_file_path(document, chunk)
