@@ -5,6 +5,7 @@ from app.tools.financial import (
     candidates_from_table,
     detect_unit,
     extract_numbers,
+    extract_row_values,
     metric_aliases,
     normalize_metric,
     numbers_match,
@@ -153,6 +154,13 @@ def test_transposed_layout_with_missing_values_is_not_guessed():
         caption="Consolidated key figures (in millions of euros)",
     )
     assert candidates == []
+
+
+def test_merged_row_values_do_not_partially_match_percentages():
+    """A percent sign must discard its number whole, never a prefix of it."""
+    assert extract_row_values("Revenue 20% 50%") == []
+    assert extract_row_values("3 . 8 %") == []
+    assert extract_row_values("43,070 42,997 +0.2 %") == [43070.0, 42997.0]
 
 
 def test_merged_row_values_are_mapped_to_year_columns():

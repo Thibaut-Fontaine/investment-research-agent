@@ -43,6 +43,7 @@ def _chunk(
     index: int,
     content: str,
     embedding: list[float] | None,
+    chunk_id: uuid.UUID | None = None,
 ) -> Chunk:
     chunk = Chunk(
         document_id=document.id,
@@ -52,6 +53,8 @@ def _chunk(
         content=content,
         embedding=embedding,
     )
+    if chunk_id is not None:
+        chunk.id = chunk_id
     session.add(chunk)
     return chunk
 
@@ -119,32 +122,83 @@ def test_lexical_branch_orders_by_rank(db_session, users):
     assert ordered_ids[-1] == low.id
 
 
+def test_dense_order_by_is_a_single_distance_key(users):
+    """A chunk-id sort key defeats the pgvector HNSW top-k scan.
+
+    The index can only satisfy the query when ORDER BY is the distance alone;
+    adding a second key forces a full sort, which is the M1 regression.
+    """
+    user = users[UserRole.EQUITY_ANALYST]
+    stmt = _dense_stmt(user, [0.1] * 8, SearchFilters()).limit(5)
+    sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+    order_by = sql.upper().split("ORDER BY", 1)[1]
+
+    assert "DISTANCE" in order_by
+    assert "CHUNKS.ID" not in order_by, "dense ORDER BY must be distance only for HNSW"
+
+
 def test_hybrid_search_is_deterministic(db_session, users):
-    """Same query and filters must yield the same chunk order on every run."""
+    """The fused order must be distance order with ties broken by chunk id.
+
+    The fixture holds more chunks than the candidate limit: three share the
+    best distance (an exact tie) and five are strictly farther apart, so the
+    dense branch keeps the whole tie group plus the two nearest of the rest.
+    The tie must resolve by chunk id, not by heap order, and both runs must
+    return that same sequence.
+    """
     user = users[UserRole.EQUITY_ANALYST]
     document = _document(db_session)
-    embedder = get_embedder()
+    query = "revenue growth"
+    query_vector = get_embedder().embed_query(query)
+    axis = _orthogonal(get_embedder().embed_query("employees workforce"), query_vector)
 
-    texts = [
-        "Revenue was 48,200 million euros in 2024.",
-        "Revenue grew to 45,000 million euros in 2023 on strong demand.",
-        "Net income reached 4,200 million euros and revenue was solid.",
-        "Employees totalled 150,000 people across 40 countries.",
-        "The group revenue outlook mentions margin and revenue growth.",
+    def farther_vector(step: int) -> list[float]:
+        base = np.asarray(query_vector, dtype=np.float32)
+        offset = np.asarray(axis, dtype=np.float32)
+        return (base + step * offset).tolist()
+
+    _tied = [
+        _chunk(
+            db_session,
+            document,
+            index,
+            f"Segment note {index}.",
+            query_vector,
+            # Inserted in descending id order so heap order is not id order.
+            chunk_id=uuid.UUID(int=24 - index),
+        )
+        for index in range(5)
     ]
-    for index, text in enumerate(texts):
-        _chunk(db_session, document, index, text, embedder.embed_query(text))
+    _farther = [
+        _chunk(
+            db_session,
+            document,
+            5 + index,
+            f"Segment note {5 + index}.",
+            farther_vector(0.05 * (index + 1)),
+            chunk_id=uuid.UUID(int=30 + index),
+        )
+        for index in range(5)
+    ]
     db_session.commit()
 
-    first, _, _ = hybrid_search(
-        db_session, user, "revenue growth", filters=SearchFilters(company="Schneider Electric"),
-        limit=5,
-    )
-    second, _, _ = hybrid_search(
-        db_session, user, "revenue growth", filters=SearchFilters(company="Schneider Electric"),
-        limit=5,
-    )
+    expected = [uuid.UUID(int=20 + index) for index in range(5)]
+    expected += [uuid.UUID(int=30), uuid.UUID(int=31)]
 
-    assert first, "expected at least one result"
-    assert [item.chunk_id for item in first] == [item.chunk_id for item in second]
-    assert [item.score for item in first] == [item.score for item in second]
+    def run() -> tuple[list[uuid.UUID], int]:
+        results, candidate_count, _ = hybrid_search(
+            db_session,
+            user,
+            query,
+            filters=SearchFilters(company="Schneider Electric"),
+            limit=7,
+            candidates=7,
+        )
+        return [item.chunk_id for item in results], candidate_count
+
+    first_ids, candidate_count = run()
+    second_ids, _ = run()
+
+    assert first_ids == expected, "tied distances must resolve by chunk id"
+    assert second_ids == expected
+    assert candidate_count == 7
