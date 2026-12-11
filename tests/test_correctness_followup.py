@@ -17,7 +17,6 @@ import json
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
 
 from app.agents.context import ResearchContext
 from app.agents.llm import NullLLM
@@ -31,8 +30,14 @@ from app.agents.nodes import (
 from app.agents.planner import CorpusContext
 from app.core.config import get_settings
 from app.core.exceptions import AppError
-from app.db.models import Chunk, Document, DocumentStatus, DocumentType, UserRole
-from app.db.models import TableRecord
+from app.db.models import (
+    Chunk,
+    Document,
+    DocumentStatus,
+    DocumentType,
+    TableRecord,
+    UserRole,
+)
 from app.ingestion.service import ingest_pdf
 from app.schemas.research import (
     ComparePeriodsInput,
