@@ -932,12 +932,14 @@ def _comparable_pair(previous: PeriodValue, current: PeriodValue) -> tuple[float
     if pu == cu:
         return previous.value, current.value, previous.unit
     # A merged table row may lose its unit while the other side keeps one.
-    # Assume the raw value shares the known unit rather than discarding the
-    # comparison entirely.
+    # A unitless figure is read at face value — i.e. already on the base
+    # (million) scale, exactly as the contradiction detector reads it — and the
+    # scaled side is converted to millions. Comparing 41,635 (unitless) with
+    # 41.6 billion therefore yields ~0%, not a 99.9% "change".
     if not pu and cu in _UNIT_SCALE:
-        return previous.value, current.value, current.unit
+        return previous.value, current.value * _UNIT_SCALE[cu], "million"
     if not cu and pu in _UNIT_SCALE:
-        return previous.value, current.value, previous.unit
+        return previous.value * _UNIT_SCALE[pu], current.value, "million"
     if (pu and cu) or (pu in _UNIT_SCALE or cu in _UNIT_SCALE):
         return None
     return previous.value, current.value, previous.unit or current.unit
