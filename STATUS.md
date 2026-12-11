@@ -43,3 +43,4 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 - Frontend production build passes.
 - Full corpus ingestion is running; evaluation dataset and final metrics
   follow.
+- fix/evidence-grounding (2026-12-11): table citations quote stored table/page text; headline and narrative citations validated; 94 tests pass.
