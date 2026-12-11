@@ -355,7 +355,12 @@ def _stored_text(ctx: ResearchContext, candidate: FactCandidate) -> str | None:
 
 
 def _text_contains_value(text: str, value: float) -> bool:
-    return any(numbers_match(value, number) for number in extract_numbers(text))
+    """Is this exact value present in the stored source text?
+
+    The table citation gate is a verbatim check, so a near value must not pass:
+    the 1% verification tolerance is deliberately not applied here.
+    """
+    return any(numbers_match(value, number, tolerance=0.0) for number in extract_numbers(text))
 
 
 def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> EvidenceItem | None:
