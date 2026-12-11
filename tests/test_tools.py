@@ -174,3 +174,23 @@ def test_tool_schemas_are_explicit():
     for schema in schemas.values():
         assert schema["input_schema"]["type"] == "object"
         assert schema["description"]
+
+
+def test_compare_financial_periods_propagates_source_quality(db_session, ingested_corpus, users):
+    document = ingested_corpus[-1]
+    _add_table(
+        db_session,
+        document,
+        [["Revenue", "48,200", "45,000", "41,635"]],
+        ["EUR million", "2024", "2023", "2022"],
+    )
+    runner = ToolRunner(db_session, users[UserRole.EQUITY_ANALYST])
+    result = runner.compare_financial_periods(
+        ComparePeriodsInput(
+            metric="revenue", company="Schneider Electric", periods=[2022, 2023, 2024]
+        )
+    )
+    table_rows = [c for c in result.candidates if c.source_kind == "table"]
+    assert table_rows
+    assert all(c.table_caption for c in table_rows)
+    assert all(0.0 < c.confidence <= 1.0 for c in table_rows)

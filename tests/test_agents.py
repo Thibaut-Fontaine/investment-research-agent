@@ -1,9 +1,27 @@
+from uuid import UUID, uuid4
+
 import pytest
 
-from app.agents.nodes import _detect_numeric_contradictions
-from app.db.models import UserRole
-from app.schemas.research import FactCandidate
+from app.agents.context import ResearchContext
+from app.agents.llm import NullLLM
+from app.agents.nodes import (
+    _detect_numeric_contradictions,
+    _select_primary,
+    report_node,
+    research_node,
+)
+from app.agents.planner import CorpusContext, ResearchPlan
+from app.core.config import get_settings
+from app.db.models import DocumentType, UserRole
+from app.schemas.research import (
+    EvidenceItem,
+    FactCandidate,
+    SearchDocumentsInput,
+    SearchDocumentsOutput,
+    SearchFilters,
+)
 from app.services.research_service import ask_question
+from app.tools.service import ToolRunner
 
 pytestmark = pytest.mark.integration
 
@@ -141,3 +159,225 @@ def test_same_values_do_not_trigger_contradiction():
     a = FactCandidate(document_id="00000000-0000-0000-0000-000000000001", document_title="A", **base)  # type: ignore[arg-type]
     b = FactCandidate(document_id="00000000-0000-0000-0000-000000000002", document_title="B", **base)  # type: ignore[arg-type]
     assert _detect_numeric_contradictions({"revenue": [a, b]}) == []
+
+
+def _candidate(**overrides):
+    base = dict(
+        period=2022,
+        value=41635,
+        unit="million",
+        currency="EUR",
+        document_id=UUID("00000000-0000-0000-0000-000000000001"),
+        document_title="Annual Report 2022",
+        document_doc_type=DocumentType.ANNUAL_REPORT,
+        document_fiscal_year=2022,
+        row_label="Revenue",
+        page_number=10,
+        quote="Revenue 41,635",
+        source_kind="table",
+        verified=True,
+    )
+    base.update(overrides)
+    return FactCandidate(**base)  # type: ignore[arg-type]
+
+
+def test_selector_prefers_consolidated_over_segment_caption():
+    consolidated = _candidate(
+        value=48200,
+        period=2024,
+        document_fiscal_year=2024,
+        row_label="Revenue",
+        table_caption="Consolidated income statement",
+    )
+    segment = _candidate(
+        value=500000,
+        period=2024,
+        document_fiscal_year=2024,
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="Segment reporting",
+        row_label="Revenue",
+        table_caption="Revenue by segment",
+    )
+    chosen = _select_primary([segment, consolidated], 2024, "revenue", "revenue")
+    assert chosen is not None
+    assert chosen.value == 48200
+
+
+def test_unitless_value_is_comparable_to_billion_scale():
+    raw = _candidate(value=41635, unit=None)
+    billions = _candidate(
+        value=41.6,
+        unit="billion",
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="ESG Report 2022",
+    )
+    assert _detect_numeric_contradictions({"revenue": [raw, billions]}) == []
+
+
+def test_same_scale_values_do_contradict():
+    a = _candidate(value=43070)
+    b = _candidate(
+        value=37817,
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="ESG Report 2022",
+    )
+    contradictions = _detect_numeric_contradictions({"revenue": [a, b]})
+    assert len(contradictions) == 1
+    assert {contradictions[0].source_a.value, contradictions[0].source_b.value} == {
+        43070.0,
+        37817.0,
+    }
+
+
+def test_footnote_digits_do_not_split_identical_labels():
+    a = _candidate(value=43070, row_label="Revenue (2)")
+    b = _candidate(
+        value=37817,
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="ESG Report 2022",
+        row_label="Revenue",
+    )
+    assert len(_detect_numeric_contradictions({"revenue": [a, b]})) == 1
+
+
+def test_scope_labels_keep_their_number_and_stay_distinct():
+    from app.agents.nodes import _normalize_label
+
+    assert _normalize_label("Scope 1 emissions") != _normalize_label("Scope 2 emissions")
+    a = _candidate(value=100, row_label="Scope 1 emissions")
+    b = _candidate(
+        value=200,
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="ESG Report 2022",
+        row_label="Scope 2 emissions",
+    )
+    assert _detect_numeric_contradictions({"scope1_emissions": [a, b]}) == []
+
+
+def test_contradiction_compares_every_candidate_in_a_document():
+    first = _candidate(value=43070, document_title="Annual Report 2022")
+    restated = _candidate(
+        value=41081,
+        page_number=12,
+        quote="Revenue 41,081",
+    )
+    other = _candidate(
+        value=43070,
+        document_id=UUID("00000000-0000-0000-0000-000000000002"),
+        document_title="ESG Report 2022",
+    )
+    contradictions = _detect_numeric_contradictions(
+        {"revenue": [first, restated, other]}
+    )
+    assert len(contradictions) == 1
+    assert {contradictions[0].source_a.value, contradictions[0].source_b.value} == {
+        41081.0,
+        43070.0,
+    }
+
+
+class _ScopedTool:
+    """Returns foreign evidence only when the caller drops the document scope."""
+
+    def __init__(self, foreign: EvidenceItem) -> None:
+        self.foreign = foreign
+        self.calls: list[SearchDocumentsInput] = []
+        self.traces: list = []
+
+    def search_documents(self, payload: SearchDocumentsInput) -> SearchDocumentsOutput:
+        self.calls.append(payload)
+        results = [] if payload.filters.document_ids else [self.foreign]
+        return SearchDocumentsOutput(
+            query=payload.query,
+            results=results,
+            candidate_count=len(results),
+            duration_ms=0.0,
+        )
+
+
+def test_broaden_step_keeps_the_requested_document_scope(db_session, users):
+    target = uuid4()
+    foreign = EvidenceItem(
+        chunk_id=uuid4(),
+        document_id=uuid4(),
+        document_title="Unrequested Annual Report",
+        company="Schneider Electric",
+        doc_type=DocumentType.ANNUAL_REPORT,
+        fiscal_year=2022,
+        page_number=3,
+        excerpt="Renewable electricity sourcing across all sites.",
+    )
+    tool = _ScopedTool(foreign)
+    user = users[UserRole.EQUITY_ANALYST]
+    ctx = ResearchContext(
+        db=db_session,
+        user=user,
+        settings=get_settings(),
+        llm=NullLLM(),
+        corpus=CorpusContext(
+            companies={"Schneider Electric": [2022]}, doc_types=["annual_report"]
+        ),
+        tool=tool,  # type: ignore[arg-type]
+        request_filters=SearchFilters(document_ids=[target]),
+    )
+    research_node(
+        {
+            "question": (
+                "What does Schneider Electric say about renewable electricity sourcing?"
+            ),
+            "agents_run": [],
+            "missing": [],
+        },
+        ctx,
+    )
+    assert ctx.evidence == []
+    assert tool.calls
+    assert all(call.filters.document_ids == [target] for call in tool.calls)
+
+
+def test_confidence_is_low_when_no_fact_was_verified(db_session, users):
+    user = users[UserRole.EQUITY_ANALYST]
+    ctx = ResearchContext(
+        db=db_session,
+        user=user,
+        settings=get_settings(),
+        llm=NullLLM(),
+        corpus=CorpusContext(companies={"Schneider Electric": [2022]}, doc_types=[]),
+        tool=ToolRunner(db_session, user),
+    )
+    ctx.add_evidence(
+        EvidenceItem(
+            chunk_id=uuid4(),
+            document_id=uuid4(),
+            document_title="Annual Report 2022",
+            company="Schneider Electric",
+            doc_type=DocumentType.ANNUAL_REPORT,
+            fiscal_year=2022,
+            page_number=1,
+            excerpt="The group describes its strategy.",
+        )
+    )
+    result = report_node(
+        {
+            "question": "What does Schneider Electric say about its strategy?",
+            "plan": ResearchPlan(company="Schneider Electric", intent="qualitative"),
+            "facts": [],
+            "comparisons": [],
+            "contradictions": [],
+            "missing": [],
+            "refusal": False,
+            "agents_run": [],
+        },
+        ctx,
+    )
+    assert result["answer"].confidence <= 0.3
+
+
+def test_confidence_stays_high_for_verified_facts(db_session, users, ingested_corpus):
+    answer = ask_question(
+        db_session,
+        users[UserRole.EQUITY_ANALYST],
+        "Compare Schneider Electric revenue across FY2022, FY2023 and FY2024.",
+    ).answer
+    assert answer is not None
+    assert answer["confidence"] >= 0.5

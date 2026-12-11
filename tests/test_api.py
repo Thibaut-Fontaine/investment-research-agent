@@ -146,3 +146,30 @@ def test_restricted_document_api_access(
     assert allowed.status_code == 200
     listing = client.get("/documents", headers=auth_headers["equity_analyst"])
     assert document.id.__str__() not in {item["id"] for item in listing.json()["items"]}
+
+
+def test_research_rejects_wildcard_company_filter(client, ingested_corpus, auth_headers):
+    response = client.post(
+        "/research/query",
+        headers=auth_headers["equity_analyst"],
+        json={
+            "question": "Compare Schneider Electric revenue across FY2022 and FY2023.",
+            "filters": {"company": "%"},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_research_rejects_unknown_company_filter(client, ingested_corpus, auth_headers):
+    response = client.post(
+        "/research/query",
+        headers=auth_headers["equity_analyst"],
+        json={
+            "question": "What was Apple's revenue in 2024?",
+            "filters": {"company": "Apple"},
+        },
+    )
+    assert response.status_code == 422
+    history = client.get("/research/history", headers=auth_headers["equity_analyst"])
+    assert history.json()["total"] == 0
