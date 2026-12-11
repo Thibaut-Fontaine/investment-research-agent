@@ -267,6 +267,8 @@ class ToolRunner:
                         table_id=table.id,
                         chunk_id=table.chunk_id,
                         source_kind="table",
+                        confidence=candidate.confidence,
+                        table_caption=table.caption,
                         verified=False,
                     )
                 )

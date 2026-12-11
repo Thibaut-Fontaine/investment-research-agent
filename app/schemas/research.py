@@ -89,6 +89,8 @@ class FactCandidate(BaseModel):
     table_id: UUID | None = None
     chunk_id: UUID | None = None
     source_kind: str = "table"
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    table_caption: str | None = None
     verified: bool = False
 
 

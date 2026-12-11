@@ -286,11 +286,37 @@ def _select_primary(
             abs(fy - period),
             -overlap,
             0 if c.source_kind == "table" else 1,
+            -_source_quality(c),
             len(label_tokens),
-            -abs(c.value),
         )
 
     return min(group, key=rank)
+
+
+_CONSOLIDATED_CAPTION_RE = re.compile(
+    r"consolidated|key figures|income statement|balance sheet|financial statements|\btotal\b",
+    re.IGNORECASE,
+)
+_SEGMENT_CAPTION_RE = re.compile(
+    r"segment|breakdown|by business|by region|by division", re.IGNORECASE
+)
+
+
+def _source_quality(candidate: FactCandidate) -> float:
+    """Confidence adjusted for the source table's caption.
+
+    A consolidated/key-figures table states the group figure; a segment or
+    breakdown table states one slice of it. When label, document type, period
+    and overlap tie, the group figure must win — magnitude alone would let the
+    larger segment value masquerade as the consolidated total.
+    """
+    score = candidate.confidence
+    caption = candidate.table_caption or ""
+    if _CONSOLIDATED_CAPTION_RE.search(caption):
+        score += 0.2
+    if _SEGMENT_CAPTION_RE.search(caption):
+        score -= 0.3
+    return round(max(0.0, min(1.0, score)), 4)
 
 
 def _chunk_for_candidate(ctx: ResearchContext, candidate: FactCandidate) -> Chunk | None:
@@ -550,6 +576,7 @@ def _llm_extract(
                 quote=quote,
                 chunk_id=evidence.chunk_id,
                 source_kind="text",
+                confidence=0.4,
                 verified=False,
             )
         )
@@ -599,6 +626,7 @@ def _rule_extract(
                     quote=line.strip()[:500],
                     chunk_id=evidence.chunk_id,
                     source_kind="text",
+                    confidence=0.3,
                     verified=False,
                 )
             )
