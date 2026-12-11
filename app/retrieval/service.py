@@ -60,8 +60,9 @@ def _lexical_stmt(user: User, query: str, filters: SearchFilters) -> Select:
 def _dense_stmt(user: User, query_vector: list[float], filters: SearchFilters) -> Select:
     distance = Chunk.embedding.cosine_distance(query_vector).label("distance")
     stmt = _base_stmt(user).where(Chunk.embedding.is_not(None)).add_columns(distance)
-    # Nearest-first, with a stable tie-breaker so repeated runs agree.
-    return _apply_filters(stmt, filters).order_by(distance.asc(), Chunk.id)
+    # Single sort key so pgvector can satisfy the top-k from the HNSW index;
+    # a second key would force a full sort. Score ties are broken in Python.
+    return _apply_filters(stmt, filters).order_by(distance.asc())
 
 
 def hybrid_search(
@@ -99,6 +100,10 @@ def hybrid_search(
     candidate_limit = candidates or cfg.retrieval_candidates
     query_vector = get_embedder(cfg).embed_query(query)
     dense_rows = db.execute(_dense_stmt(user, query_vector, filters).limit(candidate_limit)).all()
+    # The dense ORDER BY carries the distance only (HNSW needs one key), so
+    # exact ties come back in arbitrary order. Break them here, before RRF
+    # ranks are assigned, to keep the fused result reproducible.
+    dense_rows = sorted(dense_rows, key=lambda row: (row[2], row[0].id))
     lexical_rows = db.execute(_lexical_stmt(user, query, filters).limit(candidate_limit)).all()
 
     scores: dict[UUID, float] = defaultdict(float)
