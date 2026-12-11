@@ -76,7 +76,7 @@ def test_dense_branch_orders_by_cosine_distance(db_session, users):
         db_session, document, 0, "Employees totalled 150,000 people.",
         [-value for value in query_vector],
     )
-    middle = _chunk(
+    _chunk(
         db_session, document, 1, "Net income was 4,200 million euros.",
         _orthogonal(unrelated, query_vector),
     )
