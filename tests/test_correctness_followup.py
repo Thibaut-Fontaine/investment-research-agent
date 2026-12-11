@@ -385,6 +385,19 @@ def test_company_filter_rejects_like_wildcards(db_session, users, ingested_corpu
 def test_company_filter_is_an_exact_case_insensitive_match(
     db_session, users, ingested_corpus
 ):
+    document = ingested_corpus[-1]
+    db_session.add(
+        TableRecord(
+            document_id=document.id,
+            page_number=2,
+            table_index=0,
+            caption="Consolidated key figures (in millions of euros)",
+            markdown="| Label | 2024 |\n|---|---|\n| Revenue | 48,200 |",
+            columns_json=["EUR million", "2024"],
+            rows_json=[["Revenue", "48,200"]],
+        )
+    )
+    db_session.commit()
     runner = ToolRunner(db_session, users[UserRole.ADMINISTRATOR])
     exact = runner.compare_financial_periods(
         ComparePeriodsInput(metric="revenue", company="schneider electric", periods=[2024])
