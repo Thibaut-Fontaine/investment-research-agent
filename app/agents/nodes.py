@@ -7,7 +7,7 @@ from uuid import UUID
 from app.agents.context import ResearchContext
 from app.agents.planner import ResearchPlan, plan_research
 from app.agents.state import ResearchState
-from app.db.models import Chunk, Document, DocumentType
+from app.db.models import Chunk, Document, DocumentType, TableRecord
 from app.schemas.research import (
     Citation,
     ComparePeriodsInput,
@@ -293,33 +293,65 @@ def _select_primary(
     return min(group, key=rank)
 
 
+def _chunk_for_candidate(ctx: ResearchContext, candidate: FactCandidate) -> Chunk | None:
+    if candidate.chunk_id is not None:
+        return ctx.db.get(Chunk, candidate.chunk_id)
+    from sqlalchemy import select
+
+    return ctx.db.scalar(
+        select(Chunk)
+        .where(
+            Chunk.document_id == candidate.document_id,
+            Chunk.page_number == candidate.page_number,
+        )
+        .order_by(Chunk.chunk_index)
+    )
+
+
+def _stored_text(ctx: ResearchContext, candidate: FactCandidate) -> str | None:
+    """Real source text behind a table candidate: the stored table markdown.
+
+    Layout extraction can corrupt ``rows_json``; the markdown rendered at
+    ingestion is the text a reader would actually see on the page.
+    """
+    if candidate.table_id is not None:
+        table = ctx.db.get(TableRecord, candidate.table_id)
+        if table is not None and (table.markdown or "").strip():
+            return table.markdown
+    return None
+
+
+def _text_contains_value(text: str, value: float) -> bool:
+    return any(numbers_match(value, number) for number in extract_numbers(text))
+
+
 def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> EvidenceItem | None:
     document = ctx.db.get(Document, candidate.document_id)
     if document is None:
         return None
-    chunk_id = candidate.chunk_id
-    if chunk_id is None:
-        from sqlalchemy import select
-
-        chunk = ctx.db.scalar(
-            select(Chunk)
-            .where(
-                Chunk.document_id == candidate.document_id,
-                Chunk.page_number == candidate.page_number,
-            )
-            .order_by(Chunk.chunk_index)
-        )
-        if chunk is None:
+    chunk = _chunk_for_candidate(ctx, candidate)
+    if chunk is None:
+        return None
+    excerpt = chunk.content[:2400]
+    if candidate.source_kind == "table":
+        # Never cite a synthesized "row | header | value" string: the excerpt
+        # must be the stored markdown (or the stored page chunk as fallback).
+        stored = _stored_text(ctx, candidate) or chunk.content
+        if not _text_contains_value(stored, candidate.value):
+            # The claimed value is absent from the stored source: no confirmed
+            # fact can be attached to it.
             return None
-        chunk_id = chunk.id
-    existing = next((e for e in ctx.evidence if e.chunk_id == chunk_id), None)
+        excerpt = stored
+    existing = next((e for e in ctx.evidence if e.chunk_id == chunk.id), None)
     if existing is not None:
-        if candidate.source_kind == "table" and not _quote_present(existing.excerpt, candidate.quote):
+        if candidate.source_kind == "table" and not _text_contains_value(
+            existing.excerpt, candidate.value
+        ):
             # The table row lives in a different chunk of the same table/page.
-            # Keep a distinct evidence item whose excerpt is the exact row.
+            # Keep a distinct evidence item whose excerpt is the stored table text.
             return ctx.add_evidence(
                 EvidenceItem(
-                    chunk_id=chunk_id,
+                    chunk_id=chunk.id,
                     document_id=document.id,
                     document_title=document.title,
                     company=document.company,
@@ -327,20 +359,15 @@ def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> Evide
                     fiscal_year=document.fiscal_year,
                     page_number=candidate.page_number,
                     kind="table",
-                    excerpt=candidate.quote,
+                    excerpt=excerpt,
                     score=0.0,
                     source_url=document.source_url,
                 ),
                 dedupe=False,
             )
         return existing
-    if candidate.source_kind == "table":
-        excerpt = candidate.quote
-    else:
-        chunk = ctx.db.get(Chunk, chunk_id)
-        excerpt = chunk.content[:2400] if chunk is not None else candidate.quote
     item = EvidenceItem(
-        chunk_id=chunk_id,
+        chunk_id=chunk.id,
         document_id=document.id,
         document_title=document.title,
         company=document.company,
@@ -353,6 +380,18 @@ def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> Evide
         source_url=document.source_url,
     )
     return ctx.add_evidence(item, dedupe=candidate.source_kind != "table")
+
+
+def _contradiction_evidence(
+    ctx: ResearchContext | None, candidate: FactCandidate
+) -> EvidenceItem | None:
+    """Attach real stored text to a contradiction source, never a synthesized row."""
+    if ctx is None or candidate.chunk_id is None:
+        return None
+    excerpt = _stored_text(ctx, candidate)
+    return ctx.add_evidence_for_chunk(
+        candidate.chunk_id, page_number=candidate.page_number, excerpt=excerpt
+    )
 
 
 def _quote_present(haystack: str, needle: str) -> bool:
@@ -834,16 +873,8 @@ def _detect_numeric_contradictions(
             if best is None:
                 continue
             rel, ca, cb = best
-            evidence_a = (
-                ctx.add_evidence_for_chunk(ca.chunk_id, page_number=ca.page_number, excerpt=ca.quote)
-                if ctx is not None and ca.chunk_id is not None
-                else None
-            )
-            evidence_b = (
-                ctx.add_evidence_for_chunk(cb.chunk_id, page_number=cb.page_number, excerpt=cb.quote)
-                if ctx is not None and cb.chunk_id is not None
-                else None
-            )
+            evidence_a = _contradiction_evidence(ctx, ca)
+            evidence_b = _contradiction_evidence(ctx, cb)
             output.append(
                 Contradiction(
                     metric=metric,
