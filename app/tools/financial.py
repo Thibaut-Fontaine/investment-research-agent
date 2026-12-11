@@ -116,7 +116,7 @@ YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 # so adjacent values ("48,200 45,000") stay separate.
 _NUMBER_BODY = (
     r"(?:\d{1,3}(?:[,\u00a0']\d{3})+(?:[.,]\d+)?"
-    r"|\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?"
+    r"|\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})+(?:[.,]\d+)?"
     r"|\d+(?:[.,]\d+)?)"
 )
 NUMBER_RE = re.compile(rf"(?<![\w.])[-−–]?\(?\s*(?:[€$£¥]\s*)?{_NUMBER_BODY}\s*%?\s*\)?")
@@ -131,7 +131,9 @@ def parse_number(raw: str | None) -> float | None:
         return None
     negative = text.strip().startswith("(") and text.strip().endswith(")")
     text = text.replace("(", "").replace(")", "")
-    text = re.sub(r"[€$£¥%'\s\u00a0]", "", text)
+    # Thin, narrow and non-breaking spaces are thousands separators in modern
+    # annual reports ("41 081", "41\u202f081", "41\u2009081").
+    text = re.sub(r"[€$£¥%'\s\u00a0\u202f\u2009]", "", text)
     text = text.replace("−", "-").replace("–", "-")
     if not text or not re.search(r"\d", text):
         return None
@@ -161,18 +163,18 @@ def parse_number(raw: str | None) -> float | None:
 
 
 _CELL_NUMBER_RE = re.compile(
-    r"[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?"
+    r"[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0\u202f\u2009]*(?:[.,]\d+)?\s*\)?"
 )
 
 
 _ROW_VALUE_RE = re.compile(
-    r"(?<![\w.])[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0]*(?:[.,]\d+)?\s*\)?"
+    r"(?<![\w.])[-−–]?\(?\s*[€$£¥]?\s*\d[\d,.'\u00a0\u202f\u2009]*(?:[.,]\d+)?\s*\)?"
     # A percent sign must discard its whole number, never a prefix of it. The
     # three guards reject a match that leaves number material behind:
-    #   (?![\d,.'\u00a0])        "20%"  -> not "2"
-    #   (?!\s*%)                 "0.2 %" -> not "0"
-    #   (?!\s*[.,'\u00a0]\s*\d)  "3 . 8 %" -> not "3" at a spaced separator
-    r"(?![\d,.'\u00a0])(?!\s*%)(?!\s*[.,'\u00a0]\s*\d)"
+    #   (?![\d,.'\u00a0\u202f\u2009])        "20%"  -> not "2"
+    #   (?!\s*%)                             "0.2 %" -> not "0"
+    #   (?!\s*[.,'\u00a0\u202f\u2009]\s*\d)  "3 . 8 %" -> not "3" at a spaced separator
+    r"(?![\d,.'\u00a0\u202f\u2009])(?!\s*%)(?!\s*[.,'\u00a0\u202f\u2009]\s*\d)"
 )
 
 
