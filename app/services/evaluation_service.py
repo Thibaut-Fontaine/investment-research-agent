@@ -392,7 +392,7 @@ def _retrieval_scores(question: EvalQuestion, results: list[Any]) -> tuple[float
     return recall, precision
 
 
-def _answer_numbers(answer) -> list[float]:  # type: ignore[no-untyped-def]
+def _answer_numbers(answer, *, include_contradictions: bool = False) -> list[float]:  # type: ignore[no-untyped-def]
     values: list[float] = []
     values.extend(extract_numbers(answer.summary))
     values.extend(extract_numbers(answer.headline))
@@ -408,10 +408,13 @@ def _answer_numbers(answer) -> list[float]:  # type: ignore[no-untyped-def]
             values.append(abs(change.absolute_change))
             if change.percentage_change is not None:
                 values.append(abs(change.percentage_change))
-    for contradiction in answer.contradictions:
-        for source in (contradiction.source_a, contradiction.source_b):
-            if source.value is not None:
-                values.append(abs(source.value))
+    if include_contradictions:
+        # Contradiction panels report source values that are *not* asserted by
+        # the answer; they only count when the question asks for them.
+        for contradiction in answer.contradictions:
+            for source in (contradiction.source_a, contradiction.source_b):
+                if source.value is not None:
+                    values.append(abs(source.value))
     return values
 
 
@@ -419,7 +422,9 @@ def _answer_accuracy(question: EvalQuestion, answer) -> float:  # type: ignore[n
     if question.should_refuse:
         return 1.0 if answer.refusal else 0.0
     if question.expected_numbers:
-        values = _answer_numbers(answer)
+        values = _answer_numbers(
+            answer, include_contradictions=bool(question.expect_contradiction)
+        )
         hits = sum(
             1
             for expected in question.expected_numbers
@@ -438,6 +443,14 @@ def _answer_accuracy(question: EvalQuestion, answer) -> float:  # type: ignore[n
         found = sum(1 for w in set(words) if w in text)
         return found / len(set(words))
     return 1.0
+
+
+def _lexical_overlap(claim: str, evidence_text: str) -> float:
+    claim_tokens = set(re.findall(r"[a-z]{4,}", claim.lower()))
+    if not claim_tokens:
+        return 1.0
+    evidence_tokens = set(re.findall(r"[a-z]{4,}", evidence_text.lower()))
+    return len(claim_tokens & evidence_tokens) / len(claim_tokens)
 
 
 def _faithfulness_metrics(
@@ -459,21 +472,45 @@ def _faithfulness_metrics(
             unsupported += 1
         evidence = [citations[e] for e in fact.evidence_ids if e in citations]
         if not evidence:
+            # A citation id that does not resolve to a real excerpt cannot
+            # support any claim, numeric or narrative.
+            citation_checks.append(False)
             if fact.status != "unsupported":
                 fact_checks.append(False)
             continue
+        cited_text = " ".join(e.excerpt for e in evidence)
         numbers = extract_numbers(fact.statement)
         cited_numbers = [n for e in evidence for n in extract_numbers(e.excerpt)]
         if numbers:
-            fact_checks.append(all(any(numbers_match(n, c, 0.01) for c in cited_numbers) for n in numbers))
-        else:
-            fact_checks.append(True)
-        if fact.value is not None:
-            citation_checks.append(
-                any(
-                    any(numbers_match(abs(fact.value), abs(n), 0.01) for n in extract_numbers(e.excerpt))
-                    for e in evidence
+            fact_checks.append(
+                all(any(numbers_match(n, c, 0.01) for c in cited_numbers) for n in numbers)
+            )
+            if fact.value is not None:
+                citation_checks.append(
+                    any(
+                        any(
+                            numbers_match(abs(fact.value), abs(n), 0.01)
+                            for n in extract_numbers(e.excerpt)
+                        )
+                        for e in evidence
+                    )
                 )
+            else:
+                # Numeric narrative without a structured value: every number
+                # must appear in the cited excerpt.
+                citation_checks.append(
+                    all(
+                        any(numbers_match(n, c, 0.01) for c in cited_numbers)
+                        for n in numbers
+                    )
+                )
+        else:
+            # Narrative claims need a real citation whose text shares enough
+            # vocabulary with the claim to support it.
+            coverage = _lexical_overlap(fact.statement, cited_text)
+            fact_checks.append(coverage >= 0.35)
+            citation_checks.append(
+                bool(cited_text.strip()) and coverage >= 0.35
             )
     faithfulness = (
         sum(fact_checks) / len(fact_checks) if fact_checks else (1.0 if answer.refusal else None)
