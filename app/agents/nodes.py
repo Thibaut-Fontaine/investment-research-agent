@@ -1249,6 +1249,11 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
         refusal = True
 
     headline, summary = _deterministic_summary(plan, verified, comparisons, contradictions, missing, refusal)
+    if ctx.graph_evidence_ids and not refusal:
+        summary = (
+            f"{summary} {len(ctx.graph_evidence_ids)} cited passage(s) were retrieved from the "
+            "knowledge-graph index."
+        ).strip()
     interpretations: list[str] = []
     llm_claims: list[Fact] = []
 
@@ -1288,6 +1293,9 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     ]
     used_ids = {eid for fact in all_facts for eid in fact.evidence_ids}
     used_ids.update(f"E{m}" for m in re.findall(r"\[E(\d+)\]", f"{headline} {summary}"))
+    # Graph passages are ordinary evidence items: cite them so a qualitative
+    # answer keeps page-level provenance even without a verified numeric fact.
+    used_ids.update(ctx.graph_evidence_ids)
     for comparison in comparisons:
         for period in comparison.periods:
             used_ids.update(period.evidence_ids)
@@ -1300,6 +1308,8 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     route_explanation = (
         f"intent={plan.intent}; route={state.get('route', 'direct')}; "
         f"financial_agent={'financial' in state.get('agents_run', [])}; "
+        f"graph_agent={'graph' in state.get('agents_run', [])}; "
+        f"graph_evidence={len(ctx.graph_evidence_ids)}; "
         f"evidence_passages={len(ctx.evidence)}"
     )
     answer = ResearchAnswer(
