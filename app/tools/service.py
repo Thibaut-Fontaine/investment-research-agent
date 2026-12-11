@@ -357,6 +357,14 @@ class ToolRunner:
             document = self.db.get(Document, payload.document_id)
             if target_user is None or document is None:
                 raise NotFoundError("User or document not found.")
+            if (
+                self.user.role != UserRole.ADMINISTRATOR
+                and document.uploaded_by != self.user.id
+            ):
+                # Probing another user's document would leak its allowed roles.
+                raise PermissionDeniedError(
+                    "Permission checks are limited to your own documents."
+                )
             allowed = can_access_document(target_user, document.allowed_roles)
             reason = (
                 f"Role {target_user.role.value} is permitted."

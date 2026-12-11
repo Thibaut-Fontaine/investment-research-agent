@@ -11,7 +11,7 @@ from app.agents.graph import run_graph
 from app.agents.llm import LLMClient, get_llm
 from app.agents.planner import CorpusContext
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ValidationAppError
 from app.core.security import visibility_filter
 from app.db.models import Document, DocumentStatus, ResearchQuery, User
 from app.schemas.research import ResearchAnswer, ResearchQueryRequest, SearchFilters
@@ -37,6 +37,20 @@ def build_corpus_context(db: Session, user: User) -> CorpusContext:
     )
 
 
+def validate_company_filters(filters: SearchFilters, corpus: CorpusContext) -> None:
+    """Reject company filters outside the visible corpus.
+
+    Company names must match a canonical corpus name exactly: a wildcard such
+    as ``%`` or an unknown name must never reach the retrieval SQL.
+    """
+    known = set(corpus.companies)
+    for company in [filters.company, *filters.companies]:
+        if company and company not in known:
+            raise ValidationAppError(
+                f"Company '{company}' is not available in the permitted corpus."
+            )
+
+
 class ResearchService:
     def __init__(
         self,
@@ -52,6 +66,7 @@ class ResearchService:
     def ask(self, user: User, request: ResearchQueryRequest) -> ResearchQuery:
         started = time.perf_counter()
         corpus = build_corpus_context(self.db, user)
+        validate_company_filters(request.filters, corpus)
         tool = ToolRunner(self.db, user, self.settings)
         ctx = ResearchContext(
             db=self.db,
