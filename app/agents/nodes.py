@@ -946,18 +946,19 @@ def _detect_numeric_contradictions(
 
 
 def _canonical_candidate(candidate: FactCandidate) -> tuple[float, str, str | None] | None:
-    unit = (candidate.unit or "").lower()
+    """Express a candidate value on the common scale used for comparison.
+
+    Every scaled unit is converted to millions so pairings such as
+    raw/billion or thousand/billion stay commensurate. A value without a usable
+    unit (a merged row that lost its header, or an absolute quantity such as
+    tCO2e) keeps its magnitude and is read in the same scale as the other side.
+    """
+    unit = (candidate.unit or "").strip().lower()
     if unit == "percent":
         return candidate.value, "percent", candidate.currency
     if unit in _UNIT_SCALE:
         return candidate.value * _UNIT_SCALE[unit], "million", candidate.currency
-    return candidate.value, unit or "raw", candidate.currency
-
-
-# Raw (unitless) values can be in units, thousands or millions. Try the
-# multipliers that map a raw value onto a scaled counterpart and keep the one
-# that makes the two figures closest.
-_RAW_SCALES = (1.0, 1000.0, 0.001)
+    return candidate.value, "raw", candidate.currency
 
 
 def _relative_difference(
@@ -966,35 +967,24 @@ def _relative_difference(
     """Relative difference between two canonical values, or None when the pair
     is not a genuine contradiction.
 
-    A merged table row often loses its unit. When only one side carries a known
-    scale, rescale the raw value instead of assuming it shares that unit; only
-    a difference beyond 1% (+ a rounding floor) is a genuine contradiction.
+    Both sides reach this function already normalized to a common scale by
+    :func:`_canonical_candidate`, so raw, thousand, million and billion figures
+    are compared at face value. Only genuinely incompatible dimensions (a
+    percentage against an absolute amount, or mismatched currencies) skip the
+    comparison; a difference beyond 1% (+ a rounding floor) is a contradiction.
     """
     va, unit_a, cur_a = a
     vb, unit_b, cur_b = b
     if cur_a and cur_b and cur_a != cur_b:
         return None
-    if unit_a == unit_b:
-        diff = abs(va - vb)
-        if diff <= max(0.5, 0.01 * max(abs(va), abs(vb))):
-            return None
-        return diff / max(abs(va), abs(vb), 1e-9)
-    if "percent" in {unit_a, unit_b}:
+    if (unit_a == "percent") != (unit_b == "percent"):
+        # A share of something is not comparable with an absolute amount.
         return None
-    if unit_a == "raw" and unit_b == "million":
-        raw, known = va, vb
-    elif unit_b == "raw" and unit_a == "million":
-        raw, known = vb, va
-    else:
-        # Unknown units cannot be rescaled; never guess a comparison.
+    diff = abs(va - vb)
+    if diff <= max(0.5, 0.01 * max(abs(va), abs(vb))):
         return None
-    diff, adjusted = min(
-        ((abs(raw * factor - known), raw * factor) for factor in _RAW_SCALES),
-        key=lambda pair: pair[0],
-    )
-    if diff <= max(0.5, 0.01 * max(abs(adjusted), abs(known))):
-        return None
-    return diff / max(abs(adjusted), abs(known), 1e-9)
+    return diff / max(abs(va), abs(vb), 1e-9)
+
 
 
 LLM_CONTRADICTION_SYSTEM = """You compare passages from corporate reports for a research analyst.
