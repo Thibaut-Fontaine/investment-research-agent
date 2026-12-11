@@ -133,14 +133,24 @@ flowchart TD
     START([question]) --> RESEARCH[Research agent<br/>plan + retrieve]
     RESEARCH -->|out of scope / no evidence| REPORT[Reporting agent]
     RESEARCH -->|financial intent| FIN[Financial data agent]
-    RESEARCH -->|qualitative / contradiction| VERIFY[Evidence verification agent]
+    RESEARCH -->|qualitative / ESG / contradiction| VERIFY[Evidence verification agent]
     FIN --> VERIFY
     VERIFY --> REPORT
     REPORT --> END([structured answer])
 ```
 
+With the optional graph layer enabled, qualitative and ESG questions without
+financial metrics pass through an extra node:
+
+```mermaid
+flowchart LR
+    RESEARCH[Research agent] -->|LIGHTRAG_ENABLED and qualitative/ESG| GRAPH[Knowledge-graph agent<br/>lightrag_query]
+    GRAPH --> VERIFY[Evidence verification agent]
+```
+
 Conditional routing is explicit: non-financial questions never run the
-financial agent, and questions without evidence go straight to a refusal.
+financial agent, questions without evidence go straight to a refusal, and the
+graph node is skipped entirely when `LIGHTRAG_ENABLED=false`.
 Each agent calls typed tools and records name, latency, success and a small
 output summary in the answer's `routing.tool_calls`.
 
@@ -163,6 +173,28 @@ output summary in the answer's `routing.tool_calls`.
 - Calls `verify_claim` on every selected value, then `calculate_variance` for
   consecutive periods. Derived figures are labelled `calculation` and carry
   the input evidence ids.
+
+### Knowledge-graph research agent (optional)
+
+Runs only when `LIGHTRAG_ENABLED=true`, the question is qualitative or ESG and
+no financial metric applies; financial and contradiction questions keep the
+deterministic numeric path.
+
+- Calls the typed `lightrag_query` tool (LightRAG `aquery_data`, retrieval only:
+  the tool never generates prose) and maps each `file_path` hit back to a
+  stored `(chunk, document, page)` through `source_map.json`.
+- Merges the passages into the same `EvidenceItem` store, deduplicated by chunk
+  id and by document/page/excerpt, so verification and reporting treat them as
+  ordinary evidence and they appear as page-level citations.
+- Re-checks `can_access_document` for every hit in the node; restricted sources
+  are dropped and counted, and unattributable graph text is withheld.
+- Degraded (missing package, missing index, embedding mismatch, query failure)
+  or empty output never fails the request: the node appends an explanatory note
+  to `missing_evidence` and the workflow continues to verification with the
+  standard retrieval results.
+- Entity and relation text is only passed through when no source was withheld;
+  it is context, never a citation, and entity descriptions aggregate text across
+  chunks so restricted documents must not share a workspace.
 
 ### Evidence verification agent
 

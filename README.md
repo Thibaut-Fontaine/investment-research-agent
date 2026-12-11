@@ -162,6 +162,44 @@ cp .env.example .env          # set LLM_API_KEY, LIGHTRAG_ENABLED=true
   against the pinned API with hash embeddings and a fake extraction LLM:
   `LIGHTRAG_INTEGRATION=1 .venv/bin/python -m pytest tests/test_lightrag_integration.py`.
 
+### Routing the graph into the agent workflow
+
+With `LIGHTRAG_ENABLED=false` (the default) the workflow is unchanged: no node
+is added to the run and no graph code executes. When the flag is on and an
+index exists, the research agent routes **qualitative and ESG questions with no
+financial metric** to a dedicated `graph_research` node:
+
+```
+research -> graph_research -> verify -> report
+```
+
+- `graph_research` calls the typed `lightrag_query` tool, maps every hit back to
+  a stored `(chunk, document, page)`, and merges the passages into the same
+  `EvidenceItem` store used by ordinary retrieval. The call, its latency and a
+  small summary appear in `routing.tool_calls`, and `route_explanation` states
+  whether the graph agent ran.
+- Graph passages become **normal page-level citations**: they are cited in
+  `citations` (even for qualitative answers with no verified figure) and are
+  deduplicated against existing evidence by chunk id and by
+  document/page/excerpt.
+- Every hit is re-checked with `can_access_document` in the node before use, in
+  addition to the adapter and tool filters, so graph output can never widen
+  access.
+- Financial and contradiction questions never take the graph route: they keep
+  the deterministic numeric path. Out-of-scope questions and empty retrieval
+  still go straight to refusal.
+- Degraded, empty or failing graph output is non-fatal. The node appends an
+  explanatory note to `missing_evidence` and the request continues with the
+  standard retrieval evidence.
+- `LIGHTRAG_ENABLED` is the only switch. The focused index (Sanofi only by
+  default) is file-backed under `LIGHTRAG_DIR/LIGHTRAG_WORKSPACE`; storage is
+  **single-writer**, so build the index offline and restart the API instead of
+  indexing while the API serves queries from the same workspace.
+- Cost: about **$0.4–0.9** of DeepSeek tokens for the 250-chunk default subset
+  at peak rates (`LIGHTRAG_GLEANING=0`); queries mostly cost one keyword
+  extraction call plus embedding CPU, and graph retrieval itself does not
+  generate prose.
+
 ## API
 
 | Method | Endpoint | Description |
