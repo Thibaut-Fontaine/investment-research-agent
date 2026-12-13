@@ -427,7 +427,12 @@ class ToolRunner:
         )
         if self.user.role != UserRole.ADMINISTRATOR:
             stmt = stmt.where(Document.allowed_roles.contains([self.user.role.value]))
-        stmt = stmt.order_by(Document.fiscal_year.desc(), TableRecord.page_number).limit(400)
+        # The scan covers every company document whose fiscal year is within one
+        # year of the requested window. A fixed 400-row cap silently dropped the
+        # oldest document once a company had a few years of table-extracted
+        # reports (Sanofi's 2022 20-F fell outside it), so an as-reported FY2022
+        # value never reached the selector and a restated FY2022 comparative won.
+        stmt = stmt.order_by(Document.fiscal_year.desc(), TableRecord.page_number).limit(2000)
         rows = self.db.execute(stmt).all()
 
         candidates: list[FactCandidate] = []
