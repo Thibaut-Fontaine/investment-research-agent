@@ -45,7 +45,7 @@ used for this project).
 
 ## Notes
 
-- 241 unit/integration tests pass (hash embeddings, no LLM key; 1 opt-in
+- 256 unit/integration tests pass (hash embeddings, no LLM key; 1 opt-in
   LightRAG integration test skipped).
 - LightRAG graph retrieval is merged to `main`: `graph_research` node, typed
   `lightrag_query` tool, source-map grounding to real chunks/pages, RBAC
@@ -73,5 +73,10 @@ used for this project).
   non-fatal when degraded. Financial/contradiction routing unchanged.
   Period-variance unit normalization fixed (41,635 vs 41.6 billion).
 - 2026-12-13: LightRAG graph retrieval and unit normalization merged to `main`
-  (`fix/unit-normalization`). 241 tests pass (hash embeddings, no LLM key; 1
+  (`fix/unit-normalization`). 256 tests pass (hash embeddings, no LLM key; 1
   opt-in LightRAG integration test skipped); ruff clean.
+- 2026-12-13: evaluation remediation merged to `main`
+  (`fix/eval-remediation`, rebased onto `bb9874a`): lexical fallback ranked by
+  term coverage, fiscal-year term normalization, unverified facts ignored,
+  derived LLM claims flagged as calculations, citation quoting, scientific
+  notation parsing. 256 tests pass; financial subset 10/12.
