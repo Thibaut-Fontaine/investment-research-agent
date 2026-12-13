@@ -48,51 +48,52 @@ the question, failing checks, the answer headline/summary and retrieval details.
 
 ## Final results
 
-Run `57fb6250`, 32 questions, `deepseek-flash`, commit `5922a37`, dataset hash
-`7f8476bedc3aa307…`, completed 2026-12-13.
+Run `55fe626f-1638-43ab-b84e-c2ef336de357`, 32 questions, `deepseek-flash`,
+commit `2e95430`, dataset hash `7f8476bedc3aa307…`, 596 s, completed 2026-12-13.
 
 | Metric | Value |
 |---|---|
-| Questions / passed | 32 / 23 |
-| Pass rate | 0.7188 |
-| Recall@5 | 0.5392 |
-| Precision@5 | 0.1647 |
-| Answer accuracy | 0.8624 |
-| Faithfulness | 0.9914 |
-| Citation correctness | 0.9904 |
+| Questions / passed | 32 / 28 |
+| Pass rate | 0.875 |
+| Recall@5 | 0.7941 |
+| Precision@5 | 0.2235 |
+| Answer accuracy | 0.9125 |
+| Faithfulness | 0.9931 |
+| Citation correctness | 0.9923 |
 | Unsupported claims | 0.0 |
-| Routing accuracy | 0.9655 |
+| Routing accuracy | 1.0 |
 | Tool selection accuracy | 1.0 |
 | Missing-info handling | 1.0 |
 | Contradiction detection | 1.0 |
 | Permission enforcement | 1.0 |
-| Mean latency | 17,558.7 ms |
+| Mean latency | 18,622.3 ms |
 
 ### Failure breakdown
 
 | Question | Failing check | Notes |
 |---|---|---|
-| `fin06`, `fin07`, `fin08`, `fin09`, `fin12` | recall@5 = 0 | Correct, cited answers; the expected page never entered the top-5 passages |
+| `fin09` | recall@5 = 0 | Correct, cited answer; the expected page never entered the top-5 passages |
+| `fin10` | recall@5 = 0 | Correct, cited answer; expected page outside the top-5 |
 | `ret02` | recall@5 = 0 | Correct document identified; expected page not in top-5 |
-| `fin10` | numbers | Reports 89,824 (and 91,573 registered) against the expected ≈91,000 |
-| `qua09` | answer keywords | On-topic R&D answer missing the expected answer wording |
-| `ret03` | routing | Expected `qualitative`, routed to `esg`; the answer is unaffected |
+| `qua09` | answer content | On-topic R&D answer that does not name Dupixent; answer accuracy 0.333 |
 
-Six of the nine failures are retrieval-ranking only: the answer is right, the
-cited page is right, but the page is not in the top-5 cut that recall@5 scores.
-That keeps `recall_at_k` at 0.54 while answer accuracy stays at 0.86 and
-faithfulness at 0.99.
+All 4 failures are retrieval-ranking or expected-content checks. There are no
+wrong-number failures and no harness failures: every numeric answer in the run
+is grounded. Recall recovered from 0.5392 to 0.7941 after dense embeddings
+moved to normalized input text and an employee-headcount plausibility guard
+stopped the implausible `employees = 420` extraction.
 
 ### Caveats
 
-- **Precision@5 is structurally low.** Most questions expect one source page
-  against five retrieved passages, so the ceiling is roughly 0.2 per question.
-  Read recall before precision.
-- **Numeric expectations are coarse.** Rounded targets such as "≈91,000"
-  penalise answers that report the exact as-reported and registered counts.
+- **Recall@5 is 0.7941, not near 1.0.** Three questions still miss the expected
+  page in the top-5 while producing correct answers, so the metric
+  under-reports answer quality.
+- **Precision@5 is structurally low (0.2235).** Most questions expect one
+  source page against five retrieved passages, so the ceiling is roughly 0.2
+  per question. Read recall before precision.
 - **One known false contradiction.** A merged regional table produces a
-  spurious 30,688 report. The system surfaces contradictions for review; it does
-  not decide between them.
+  spurious 30,688 report in an unmerged extraction experiment. The system
+  surfaces contradictions for review; it does not decide between them.
 - **Sanofi perimeter change.** FY2022–FY2023 are as reported, FY2024 excludes
   Opella, so multi-year comparisons across that boundary are not like-for-like.
 - **LightRAG is validated, not benchmarked at scale.** The graph layer was

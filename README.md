@@ -345,46 +345,44 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md).
 
 <!-- EVAL_SNAPSHOT_START -->
 Final run on the demo corpus with the real LLM (32 questions, run
-`57fb6250`, dataset hash `7f8476be…`, commit `5922a37`):
+`55fe626f-1638-43ab-b84e-c2ef336de357`, dataset hash `7f8476be…`, commit
+`2e95430`, 596 s):
 
 | Metric | Value |
 |---|---|
-| Questions / passed | 32 / 23 |
-| Pass rate (strict) | 0.7188 |
-| Recall@5 / Precision@5 | 0.5392 / 0.1647 |
-| Answer accuracy | 0.8624 |
-| Faithfulness | 0.9914 |
-| Citation correctness | 0.9904 |
+| Questions / passed | 32 / 28 |
+| Pass rate (strict) | 0.875 |
+| Recall@5 / Precision@5 | 0.7941 / 0.2235 |
+| Answer accuracy | 0.9125 |
+| Faithfulness | 0.9931 |
+| Citation correctness | 0.9923 |
 | Unsupported claims | 0.0 |
-| Routing accuracy | 0.9655 |
+| Routing accuracy | 1.0 |
 | Tool selection accuracy | 1.0 |
 | Missing-info handling | 1.0 |
 | Contradiction detection | 1.0 |
 | Permission enforcement | 1.0 |
-| Mean latency | 17,558.7 ms |
+| Mean latency | 18,622.3 ms |
 
 `pass_rate` is the strict benchmark metric: a question passes only when every
-applicable check passes. Breakdown of the 9 failures:
+applicable check passes. Breakdown of the 4 failures:
 
-- **6 recall-only failures** (`fin06`, `fin07`, `fin08`, `fin09`, `fin12`,
-  `ret02`): recall@5 = 0 because the expected page was not in the top-5
-  passages; the answers themselves are correct and cited.
-- **`fin10` numeric mismatch**: the answer reports the as-reported headcount
-  (89,824, plus 91,573 on a registered-employee basis) instead of the
-  benchmark's rounded "≈91,000"; the figure is grounded, the expectation is
-  coarse.
-- **`qua09` qualitative content**: the answer is on topic (R&D ambition,
-  pipeline, 8,940 R&D staff) but lacks the expected answer keywords.
-- **`ret03` routing label**: expected `qualitative`, routed to `esg`; the
-  answer is unaffected.
+- **3 retrieval recall@5 = 0** (`fin09`, `fin10`, `ret02`): the expected page
+  was not in the top-5 passages; the answers themselves are correct and cited.
+- **`qua09` expected answer content missing**: the on-topic R&D answer does not
+  name Dupixent, so keyword coverage yields answer accuracy 0.333 for that
+  question.
 
-Precision@5 is structurally low: most questions expect a single page against
-`k = 5` retrieved passages.
+There are **no wrong-number failures** and **no harness failures**. Recall
+recovered from 0.5392 to 0.7941 after dense embeddings switched to normalized
+input text and an employee-headcount plausibility guard was added. Precision@5
+remains structurally low (0.2235): most questions expect a single page against
+`k = 5` retrieved passages, so read recall before precision.
 <!-- EVAL_SNAPSHOT_END -->
 
 ## Tests
 
-291 tests pass against PostgreSQL with hash embeddings and no LLM key; the
+301 tests pass against PostgreSQL with hash embeddings and no LLM key; the
 opt-in LightRAG integration test is skipped by default.
 
 ```bash
