@@ -37,6 +37,7 @@ from app.tools.financial import (
     canonicalize_value,
     detect_unit,
     extract_numbers,
+    format_value,
     metric_label,
     normalize_metric,
     numbers_match,
@@ -608,7 +609,7 @@ def _quote_present(haystack: str, needle: str) -> bool:
 
 
 def _fact_claim(metric: str, period: int, candidate: FactCandidate) -> str:
-    amount = f"{candidate.value:g}"
+    amount = format_value(candidate.value)
     if candidate.unit:
         amount += f" {candidate.unit}"
     if candidate.currency:

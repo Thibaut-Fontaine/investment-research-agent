@@ -110,12 +110,14 @@ def metric_label(metric: str) -> str:
 
 
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
-# A number is either grouped with commas/apostrophes ("48,200"), grouped with
+# A number is either in scientific notation ("3.82263e+06", emitted by some PDF
+# table extractors), grouped with commas/apostrophes ("48,200"), grouped with
 # single spaces/NBSP where every group but the first is exactly three digits
 # ("41 635"), or a bare integer. A space never continues a comma-grouped number
 # so adjacent values ("48,200 45,000") stay separate.
 _NUMBER_BODY = (
-    r"(?:\d{1,3}(?:[,\u00a0']\d{3})+(?:[.,]\d+)?"
+    r"(?:\d+(?:[.,]\d+)?[eE][+-]?\d+"
+    r"|\d{1,3}(?:[,\u00a0']\d{3})+(?:[.,]\d+)?"
     r"|\d{1,3}(?:[ \u00a0\u202f\u2009]\d{3})+(?:[.,]\d+)?"
     r"|\d+(?:[.,]\d+)?)"
 )
@@ -137,6 +139,15 @@ def parse_number(raw: str | None) -> float | None:
     text = text.replace("−", "-").replace("–", "-")
     if not text or not re.search(r"\d", text):
         return None
+    # Scientific notation from PDF table extractors ("3.82263e+06"): a comma
+    # separates the decimal part, never thousands.
+    exponent_match = re.fullmatch(r"(-?)(\d+)(?:[.,](\d+))?[eE]([+-]?\d+)", text)
+    if exponent_match:
+        sign, integer, fraction, exponent = exponent_match.groups()
+        value = float(f"{integer}.{fraction or 0}e{exponent}")
+        if sign:
+            value = -value
+        return -value if negative else value
     if "," in text and "." in text:
         if text.rfind(",") > text.rfind("."):
             text = text.replace(".", "").replace(",", ".")
@@ -229,6 +240,18 @@ def extract_numbers(text: str) -> list[float]:
         if value not in values:
             values.append(value)
     return values
+
+
+def format_value(value: float) -> str:
+    """Human-readable amount: thousands separators for large integers.
+
+    ``3.82263e+06`` becomes ``3,822,627`` instead of leaking scientific
+    notation into a research claim; small or fractional values keep ``g``.
+    """
+    number = float(value)
+    if number.is_integer() and abs(number) >= 1000:
+        return f"{number:,.0f}"
+    return f"{number:g}"
 
 
 def numbers_match(a: float, b: float, tolerance: float = 0.01) -> bool:
