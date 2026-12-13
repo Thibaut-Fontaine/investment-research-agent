@@ -4,8 +4,9 @@ Pinned here:
 
 * ``format_value`` still leaked scientific notation for fractional large values
   (``3_822_627.5``) and for tiny values (``1e-07``);
-* the dense branch embedded the stopword-stripped term list instead of the
-  original question, changing semantic retrieval for every query;
+* the dense branch must embed the stopword-stripped, fiscal-year-normalized
+  term list: embedding the raw question dropped recall@5 from 0.7941 to 0.5392
+  because "FY2024" is not a lexeme the embedding model knows;
 * the lexical OR fallback multiplied its candidate pool twice and computed term
   coverage twice, calling ``to_tsvector``/``to_tsquery`` per term per row;
 * only the CLI cleared the derived ``financial_facts`` cache, so an evaluation
@@ -56,12 +57,12 @@ def test_format_value_never_uses_scientific_notation(value, expected):
 
 
 # ---------------------------------------------------------------------------
-# 2. The dense branch embeds the original query
+# 2. The dense branch embeds the normalized significant terms
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.integration
-def test_dense_branch_embeds_the_original_query(db_session, users, monkeypatch):
+def test_dense_branch_embeds_normalized_terms(db_session, users, monkeypatch):
     seen: list[str] = []
     inner = retrieval_service.get_embedder()
 
@@ -75,7 +76,9 @@ def test_dense_branch_embeds_the_original_query(db_session, users, monkeypatch):
     query = "What were Sanofi's net sales in FY2024?"
     hybrid_search(db_session, users[UserRole.EQUITY_ANALYST], query)
 
-    assert seen == [query], "the dense branch must embed the untouched question"
+    assert seen == ["sanofi net sales 2024"], (
+        "the dense branch must embed the normalized terms, not the raw question"
+    )
 
 
 # ---------------------------------------------------------------------------
