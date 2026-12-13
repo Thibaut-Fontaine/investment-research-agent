@@ -6,6 +6,8 @@ __pycache__/
 .mypy_cache/
 .env
 .env.local
+.env.*
+!.env.example
 data/
 reports/*.json
 reports/*.md
@@ -14,6 +16,18 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 *.log
+logs/
+*.jsonl
+*.pdf
+*.pem
+*.key
+id_rsa*
+*.sqlite
+*.sqlite3
+*.db
+.coverage
+.hypothesis/
+.cache/
 .DS_Store
 coverage.xml
 htmlcov/
