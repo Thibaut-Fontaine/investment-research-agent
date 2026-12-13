@@ -556,21 +556,21 @@ def reset_derived_facts(db: Session) -> int:
 
 
 def aggregate_metrics(results: list[QuestionResult]) -> EvaluationMetrics:
-    def mean(key: str) -> float:
+    def mean(key: str) -> float | None:
         values = [
             float(r.metrics[key])
             for r in results
             if r.metrics.get(key) is not None
         ]
-        return round(statistics.fmean(values), 4) if values else 0.0
+        return round(statistics.fmean(values), 4) if values else None
 
-    def mean_where(key: str, predicate) -> float:  # type: ignore[no-untyped-def]
+    def mean_where(key: str, predicate) -> float | None:  # type: ignore[no-untyped-def]
         values = [
             float(r.metrics[key])
             for r in results
             if predicate(r) and r.metrics.get(key) is not None
         ]
-        return round(statistics.fmean(values), 4) if values else 0.0
+        return round(statistics.fmean(values), 4) if values else None
 
     latencies = [float(r.metrics["latency_ms"]) for r in results if r.metrics.get("latency_ms") is not None]
     return EvaluationMetrics(
@@ -640,7 +640,9 @@ def _render_markdown(report: EvaluationReport, dataset: EvalDataset) -> str:
     ]
     if m is not None:
         for key, value in m.model_dump().items():
-            lines.append(f"| {key} | {value} |")
+            # A metric no question exercised is reported as unmeasured rather
+            # than as a 0.0 that reads like a failure.
+            lines.append(f"| {key} | {'—' if value is None else value} |")
     lines.extend(["", "## Failures", ""])
     if not report.failure_cases:
         lines.append("No failures. ✅")

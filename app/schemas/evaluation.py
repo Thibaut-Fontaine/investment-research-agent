@@ -66,18 +66,18 @@ class EvaluationMetrics(BaseModel):
     total_questions: int
     passed: int
     pass_rate: float
-    recall_at_k: float
-    precision_at_k: float
-    answer_accuracy: float
-    faithfulness: float
-    citation_correctness: float
-    unsupported_claims: float
-    routing_accuracy: float
-    tool_selection_accuracy: float
-    missing_info_handling: float
-    contradiction_detection: float
-    permission_enforcement: float
-    mean_latency_ms: float
+    recall_at_k: float | None = None
+    precision_at_k: float | None = None
+    answer_accuracy: float | None = None
+    faithfulness: float | None = None
+    citation_correctness: float | None = None
+    unsupported_claims: float | None = None
+    routing_accuracy: float | None = None
+    tool_selection_accuracy: float | None = None
+    missing_info_handling: float | None = None
+    contradiction_detection: float | None = None
+    permission_enforcement: float | None = None
+    mean_latency_ms: float = 0.0
 
 
 class EvaluationReport(BaseModel):
