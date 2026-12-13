@@ -433,6 +433,42 @@ def canonicalize_value(
     return CanonicalValue(float(value), f"unit:{canonical}", canonical, currency)
 
 
+#: A CAC40 headcount is never below a thousand people nor above two million.
+#: A figure outside that band is a liability, an audit count or a monetary
+#: amount that happens to sit on a row whose label mentions employees.
+EMPLOYEE_HEADCOUNT_MIN = 1_000
+EMPLOYEE_HEADCOUNT_MAX = 2_000_000
+
+
+def plausible_headcount(
+    value: float | None, unit: str | None = None, currency: str | None = None
+) -> bool:
+    """Is ``value`` a plausible employee headcount once its unit is applied?"""
+    if value is None:
+        return False
+    canonical = canonicalize_value(value, unit, currency, "employees").value
+    return EMPLOYEE_HEADCOUNT_MIN <= canonical <= EMPLOYEE_HEADCOUNT_MAX
+
+
+def plausible_value(
+    metric: str | None,
+    value: float | None,
+    unit: str | None = None,
+    currency: str | None = None,
+) -> bool:
+    """Is ``value`` in the plausible range for ``metric``?
+
+    Only headcounts have a range guard today: revenue, income and emissions
+    vary by orders of magnitude across companies, but a headcount cannot be a
+    few hundred or a hundred million.
+    """
+    if value is None:
+        return False
+    if normalize_metric(metric or "") == "employees":
+        return plausible_headcount(value, unit, currency)
+    return True
+
+
 def are_comparable(a: CanonicalValue, b: CanonicalValue) -> bool:
     """May these two canonical values be compared at all?
 
@@ -568,6 +604,7 @@ def candidates_from_table(
     aliases: list[str],
     periods: list[int],
     caption: str | None = None,
+    metric: str | None = None,
 ) -> list[TableRowCandidate]:
     header = [str(c or "") for c in (columns or [])]
     if not header and rows:
@@ -683,6 +720,15 @@ def candidates_from_table(
                     confidence=0.6,
                 )
             )
+    if metric:
+        # A label such as "Employee-related liabilities" plus a flattened value
+        # cell can satisfy the alias match while the figure is anything but a
+        # headcount; the value's own magnitude must be plausible too.
+        output = [
+            candidate
+            for candidate in output
+            if plausible_value(metric, candidate.value, candidate.unit, candidate.currency)
+        ]
     return output
 
 

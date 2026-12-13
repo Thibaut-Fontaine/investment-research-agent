@@ -47,6 +47,7 @@ from app.tools.financial import (
     metric_label,
     normalize_metric,
     numbers_match,
+    plausible_value,
 )
 
 logger = logging.getLogger(__name__)
@@ -461,9 +462,12 @@ class ToolRunner:
                 aliases=aliases,
                 periods=periods,
                 caption=table.caption,
+                metric=metric,
             )
             for candidate in found:
                 if not _plausible_label(metric, candidate.row_label):
+                    continue
+                if not plausible_value(metric, candidate.value, candidate.unit, candidate.currency):
                     continue
                 candidate_scope = table_scope
                 if (
@@ -545,6 +549,10 @@ class ToolRunner:
             if not _plausible_fact(metric, fact.metric_label, fact.quote):
                 # Older builds stored implausible rows as verified; re-check
                 # the label the figure was reported under before using it.
+                continue
+            if not plausible_value(metric, fact.value, fact.unit, fact.currency):
+                # A cached 420 million "Employee-related liabilities" row must
+                # not reach the comparison object as a headcount either.
                 continue
             key = (fact.period, round(fact.value, 4), str(fact.document_id), fact.page_number)
             if key in seen:
@@ -673,6 +681,14 @@ class ToolRunner:
             logger.info(
                 "rejected implausible fact",
                 extra={"metric": canonical, "period": period, "label": label},
+            )
+            return None
+        if not plausible_value(canonical, value, unit, currency):
+            # A headcount outside the plausible band is a liability, an audit
+            # count or a monetary amount, whatever its row label says.
+            logger.info(
+                "rejected implausible value",
+                extra={"metric": canonical, "period": period, "value": value, "unit": unit},
             )
             return None
         fact = FinancialFact(
