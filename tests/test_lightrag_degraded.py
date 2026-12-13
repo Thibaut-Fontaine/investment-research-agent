@@ -138,3 +138,40 @@ def test_degraded_result_preserves_requested_mode(tmp_path, mode):
     result = service.query("Sanofi net sales", mode=mode)
     assert result.mode == mode
     assert result.degraded is True
+
+
+def test_disabled_path_never_imports_or_starts_lightrag_even_with_an_index(
+    tmp_path, monkeypatch
+):
+    """Regression: the feature flag short-circuits before any heavy import.
+
+    A stale index on disk must not make the disabled path touch ``lightrag``,
+    open a workspace or start the engine thread.
+    """
+    _write_source_map(tmp_path)
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "lightrag" or name.startswith("lightrag."):
+            raise AssertionError("lightrag must not be imported while disabled")
+        return real_import(name, *args, **kwargs)
+
+    def forbidden_engine(_settings):  # noqa: ANN001
+        raise AssertionError("the engine must not start while disabled")
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr("app.lightrag.service.get_engine", forbidden_engine)
+    service = LightRAGService(
+        settings=_settings(tmp_path, lightrag_enabled=False),
+        db=object(),
+        user=_identity(),
+    )
+    try:
+        result = service.query("Sanofi climate targets", limit=5, mode="hybrid")
+    finally:
+        service.close()
+
+    assert result.degraded is True
+    assert "disabled" in (result.note or "").lower()
+    assert result.sources == []
+    assert service._engine is None

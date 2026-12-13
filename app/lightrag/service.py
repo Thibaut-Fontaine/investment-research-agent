@@ -181,15 +181,40 @@ class RagEngine:
                     future.result(timeout=30)
                 except Exception:  # pragma: no cover - best-effort shutdown
                     logger.warning("LightRAG finalize_storages failed", exc_info=True)
+            try:
+                # LightRAG spawns long-lived worker/health-check tasks. Stop
+                # them on the loop that owns them; otherwise CPython closes the
+                # loop underneath pending tasks and logs "Event loop is closed".
+                future = asyncio.run_coroutine_threadsafe(
+                    self._cancel_pending_tasks(), loop
+                )
+                future.result(timeout=10)
+            except Exception:  # pragma: no cover - best-effort shutdown
+                logger.warning("LightRAG task drain failed", exc_info=True)
             loop.call_soon_threadsafe(loop.stop)
-        if self._thread is not None:
+        if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=10)
+
+    @staticmethod
+    async def _cancel_pending_tasks() -> None:
+        current = asyncio.current_task()
+        pending = [task for task in asyncio.all_tasks() if task is not current]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     def run(self, coro: Any, *, timeout: float | None = None) -> Any:
         if self._loop is None or self._start_error is not None:
             raise RuntimeError("LightRAG engine is not running")
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result(timeout=timeout or self.settings.lightrag_query_timeout)
+        try:
+            return future.result(timeout=timeout or self.settings.lightrag_query_timeout)
+        except TimeoutError:
+            # Do not leave a pending coroutine queued on the engine loop: a
+            # stuck query would otherwise delay or corrupt every later query.
+            future.cancel()
+            raise
 
     # -- model functions ---------------------------------------------------
     async def _embed_documents(self, texts: list[str], **_kwargs: Any) -> np.ndarray:
@@ -363,10 +388,27 @@ class LightRAGService:
             )
         result = result_from_query_data(query, selected_mode, payload, source_map)
         result = enforce_visibility(result, self.db, self.user)
+        if not result.sources:
+            # Never present graph text as evidence unless at least one chunk
+            # maps back to a stored page. Unknown paths are already listed in
+            # ``unmapped_paths``; surface them instead of a silent success.
+            result.degraded = True
+            detail = (
+                f" ({len(result.unmapped_paths)} unmapped path(s))"
+                if result.unmapped_paths
+                else ""
+            )
+            note = (result.note + " " if result.note else "") + (
+                "LightRAG returned no page-cited evidence that maps to the "
+                f"source map{detail}; the answer is not usable as an "
+                "evidence-backed result."
+            )
+            result.note = note
         result.duration_ms = round((time.perf_counter() - started) * 1000, 2)
         return result
 
     def close(self) -> None:
-        if self._engine is not None:
-            self._engine.close()
-            self._engine = None
+        engine = self._engine
+        self._engine = None
+        if engine is not None:
+            engine.close()
