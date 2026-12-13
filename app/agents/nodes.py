@@ -445,9 +445,13 @@ def _select_primary(
         overlap = len(query_tokens & label_tokens)
         return (
             doc_priority(c),
+            # The wording of the reported row matters more than which year's
+            # report states it: a 2024 report restates FY2023, and a current-year
+            # report can label a total ("Net income") differently from the
+            # requested figure ("Net income attributable to equity holders").
+            -overlap,
             0 if fy == period else 1,
             abs(fy - period),
-            -overlap,
             0 if c.source_kind == "table" else 1,
             -_source_quality(c),
             len(label_tokens),
@@ -651,6 +655,7 @@ def _save_fact(
         quote=candidate.quote,
         source_kind=candidate.source_kind,
         verified=status == "verified",
+        label=candidate.row_label,
     )
 
 

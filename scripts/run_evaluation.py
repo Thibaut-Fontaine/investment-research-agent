@@ -17,6 +17,7 @@ from app.services.evaluation_service import (
     create_run,
     execute_run,
     load_dataset,
+    reset_derived_facts,
 )
 
 
@@ -28,6 +29,11 @@ def main() -> None:
     parser.add_argument("--judge", action="store_true", help="Add LLM-as-judge scores")
     parser.add_argument("--offline", action="store_true", help="Use deterministic fallbacks only")
     parser.add_argument("--output", default=None, help="Copy the Markdown report here")
+    parser.add_argument(
+        "--keep-facts",
+        action="store_true",
+        help="Reuse the cached financial_facts table instead of clearing it",
+    )
     args = parser.parse_args()
     configure_logging()
     settings = get_settings()
@@ -37,6 +43,12 @@ def main() -> None:
         admin = session.scalar(select(User).where(User.role == UserRole.ADMINISTRATOR))
         if admin is None:
             raise SystemExit("No admin user. Run scripts/seed_users.py first.")
+        if not args.keep_facts:
+            # financial_facts is a cache of derived rows; a run must not inherit
+            # values extracted (or mistyped) by an earlier run.
+            cleared = reset_derived_facts(session)
+            session.commit()
+            print(f"cleared {cleared} derived financial fact(s)")
         llm = NullLLM() if args.offline else get_llm(settings)
         run = create_run(session, dataset_hash, settings, llm)
         run = execute_run(

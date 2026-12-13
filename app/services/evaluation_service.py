@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.agents.llm import LLMClient, get_llm
@@ -19,6 +19,7 @@ from app.db.models import (
     Document,
     EvaluationResult,
     EvaluationRun,
+    FinancialFact,
     User,
     UserRole,
 )
@@ -540,6 +541,18 @@ def _judge_answer(question: EvalQuestion, answer, llm: LLMClient) -> dict[str, A
         max_tokens=1600,
     )
     return result.data
+
+
+def reset_derived_facts(db: Session) -> int:
+    """Drop the derived ``financial_facts`` cache before an evaluation run.
+
+    The table is a cache of facts extracted by earlier runs, not source data.
+    A stale or wrongly typed row (an 18.8% tax rate stored as net income) would
+    otherwise be reused as if it had been reported.
+    """
+    result = db.execute(delete(FinancialFact))
+    db.flush()
+    return int(result.rowcount or 0)
 
 
 def aggregate_metrics(results: list[QuestionResult]) -> EvaluationMetrics:

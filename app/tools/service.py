@@ -78,6 +78,21 @@ def _plausible_label(metric: str, label: str) -> bool:
     return True
 
 
+def _plausible_fact(metric: str, label: str | None, quote: str | None) -> bool:
+    """Is this stored fact really a value of ``metric``?
+
+    The label a figure is reported under decides, and the quote starts with the
+    row label a reader sees on the page. A "% tax rate based on net income" row
+    must never be read back as a net income figure.
+    """
+    if not _plausible_label(metric, label or ""):
+        return False
+    if quote:
+        headline = quote.split("|", 1)[0]
+        return _plausible_label(metric, headline)
+    return True
+
+
 def default_graph_backend(
     db: Session, user: User, settings: Settings
 ) -> GraphRetriever | None:
@@ -439,11 +454,19 @@ class ToolRunner:
             .where(FinancialFact.company.ilike(company))
             .where(FinancialFact.period.in_(periods))
             .where(FinancialFact.metric == metric)
+            # Only facts verified against their source may be compared. The
+            # table also caches derived or rejected rows, and an unverified row
+            # once made an 18.8% tax rate the FY2023 "net income".
+            .where(FinancialFact.verified.is_(True))
         ).all()
         for fact, document in fact_rows:
             if self.user.role != UserRole.ADMINISTRATOR and not can_access_document(
                 self.user, document.allowed_roles
             ):
+                continue
+            if not _plausible_fact(metric, fact.metric_label, fact.quote):
+                # Older builds stored implausible rows as verified; re-check
+                # the label the figure was reported under before using it.
                 continue
             key = (fact.period, round(fact.value, 4), str(fact.document_id), fact.page_number)
             if key in seen:
@@ -563,10 +586,20 @@ class ToolRunner:
         table_id: UUID | None = None,
         source_kind: str = "table",
         verified: bool = True,
-    ) -> FinancialFact:
+        label: str | None = None,
+    ) -> FinancialFact | None:
+        canonical = normalize_metric(metric)
+        if not _plausible_fact(canonical, label or metric_label(metric), quote):
+            # Never cache a row as a metric it does not report (e.g. a tax rate
+            # read back as net income).
+            logger.info(
+                "rejected implausible fact",
+                extra={"metric": canonical, "period": period, "label": label},
+            )
+            return None
         fact = FinancialFact(
             company=company,
-            metric=normalize_metric(metric),
+            metric=canonical,
             metric_label=metric_label(metric),
             period=period,
             value=value,
