@@ -59,7 +59,12 @@ def _plausible_label(metric: str, label: str) -> bool:
     if metric not in {"eps", "dividend"} and "per share" in lowered:
         return False
     if metric == "employees" and re.search(
-        r"benefit|expense|cost|compensation|payroll|salary|salaries", lowered
+        # Headcount is a stock of people at a date. Safety, training and audit
+        # tables also count things "per employee"; their rows are not headcount.
+        r"benefit|expense|cost|compensation|payroll|salary|salaries|audit|auditor|"
+        r"incident|accident|injur|fatal|hour|training|inspection|absentee|turnover|"
+        r"attrition|engagement|survey|complaint|representative",
+        lowered,
     ):
         return False
     if metric == "revenue" and re.search(

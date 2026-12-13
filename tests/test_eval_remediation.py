@@ -575,3 +575,64 @@ def test_unexercised_metrics_are_none_not_zero():
     assert metrics.recall_at_k == 1.0
     assert metrics.permission_enforcement is None
     assert metrics.contradiction_detection is None
+
+
+# ---------------------------------------------------------------------------
+# 7. Citations must show the number they support
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+def test_citation_excerpt_keeps_the_number_it_supports(db_session, users):
+    """A table excerpt long enough to support a figure must not be clipped away.
+
+    The FY2022/FY2023/FY2024 net income rows sit past the first 1,200 characters
+    of the 2024 report's income-statement table. A citation truncated there
+    cites a page that, as quoted, does not contain the figure it supports, so
+    faithfulness is scored as unsupported even though the page is correct.
+    """
+    from app.agents.nodes import _citation
+
+    padding = "".join(f"| Filler line {index} | 1,{index:03d} |\n" for index in range(60))
+    table = (
+        "| (€ million) | 2024 | 2023 | 2022 |\n|---|---|---|---|\n"
+        + padding
+        + "| Net income attributable to equity holders of Sanofi | 5,560 | 5,400 | 8,371 |\n"
+    )
+    assert table.index("8,371") > 1200
+    evidence = EvidenceItem(
+        chunk_id=uuid.uuid4(),
+        document_id=UUID("00000000-0000-0000-0000-000000000001"),
+        document_title="Sanofi Annual Report on Form 20-F 2024",
+        company="Sanofi",
+        doc_type=DocumentType.ANNUAL_REPORT,
+        fiscal_year=2024,
+        page_number=86,
+        kind="table",
+        excerpt=table,
+        score=0.0,
+    )
+    citation = _citation(evidence)
+    assert "8,371" in citation.excerpt
+    assert "5,400" in citation.excerpt
+
+
+# ---------------------------------------------------------------------------
+# 8. A headcount fact cannot come from an audit-count row
+# ---------------------------------------------------------------------------
+
+
+def test_headcount_fact_from_an_audit_row_is_rejected():
+    from app.tools.service import _plausible_fact
+
+    audit_row = (
+        "Number of internal HSE audits, including Biosafety Number of auditors trained "
+        "Number of employees who have performed an HSE training | 36 | 41"
+    )
+    assert _plausible_fact("employees", "Employees", audit_row) is False
+    assert (
+        _plausible_fact(
+            "employees", "Employees", "≈ 91,000 EMPLOYEES | December 31, 2022 | 91,000"
+        )
+        is True
+    )

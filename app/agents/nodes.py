@@ -1588,7 +1588,9 @@ def _citation(evidence: EvidenceItem) -> Citation:
         doc_type=evidence.doc_type.value if hasattr(evidence.doc_type, "value") else str(evidence.doc_type),
         fiscal_year=evidence.fiscal_year,
         page_number=evidence.page_number,
-        excerpt=evidence.excerpt[:1200],
+        # Keep the full retrieved excerpt: table rows can sit past the first
+        # 1,200 characters, and a citation must quote the figure it supports.
+        excerpt=evidence.excerpt,
         source_url=evidence.source_url,
     )
 
