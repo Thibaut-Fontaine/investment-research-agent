@@ -1,6 +1,8 @@
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from app.schemas.research import VarianceOutput
@@ -243,15 +245,24 @@ def extract_numbers(text: str) -> list[float]:
 
 
 def format_value(value: float) -> str:
-    """Human-readable amount: thousands separators for large integers.
+    """Human-readable amount: comma-grouped decimals, never scientific notation.
 
-    ``3.82263e+06`` becomes ``3,822,627`` instead of leaking scientific
-    notation into a research claim; small or fractional values keep ``g``.
+    ``3.82263e+06`` becomes ``3,822,627`` and ``3_822_627.5`` becomes
+    ``3,822,627.5``; tiny values expand to plain decimals (``1e-07`` becomes
+    ``0.0000001``) so a research claim never carries ``e+`` notation.
     """
     number = float(value)
-    if number.is_integer() and abs(number) >= 1000:
-        return f"{number:,.0f}"
-    return f"{number:g}"
+    if not math.isfinite(number):
+        return f"{number:g}"
+    if number == 0:
+        return "0"
+    if abs(number) >= 1000:
+        text = f"{number:,.6f}"
+        return text.rstrip("0").rstrip(".") if "." in text else text
+    # Decimal(repr(...)) expands exponent notation into plain digits, which
+    # ``f"{number:g}"`` does not for small values.
+    text = format(Decimal(repr(number)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def numbers_match(a: float, b: float, tolerance: float = 0.01) -> bool:
