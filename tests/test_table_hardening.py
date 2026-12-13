@@ -1,0 +1,288 @@
+"""Table extraction/selection hardening regressions.
+
+Every case is taken from the real Sanofi corpus or reproduces a defect observed
+while running the evaluation suite:
+
+* Sanofi 20-F FY2022 page 281 has a merged segment header row and a single
+  ``Net sales`` cell holding every business unit plus the group total
+  (``30,688 7,229 5,080 — 42,997``). Reading the first number as consolidated
+  revenue produced a false ``30,688 vs 37,651`` contradiction.
+* Sanofi FY2022-FY2023 as-reported net sales (42,997 / 43,070) include Opella,
+  FY2024 (41,081) excludes it. The series must carry a perimeter warning.
+* A regional question must keep its segment table instead of losing it because
+  the question never says the word "segment".
+* The flattened ``employees = 420`` liability row is already covered by
+  ``tests/test_recall_employees.py``; it must stay impossible to re-introduce.
+"""
+
+from uuid import UUID
+
+from app.db.models import DocumentType
+from app.schemas.research import FactCandidate
+from app.tools.financial import candidates_from_table
+
+DOC_2022 = UUID("00000000-0000-0000-0000-000000000022")
+DOC_2023 = UUID("00000000-0000-0000-0000-000000000023")
+DOC_2024 = UUID("00000000-0000-0000-0000-000000000024")
+
+# Real shape of Sanofi FY2022 20-F page 281: the business-unit labels are the
+# header row and every unit column was merged into the single "Net sales" cell.
+SEGMENT_COLUMNS = ["(\u20ac million)", "2022"]
+SEGMENT_ROWS = [
+    ["", "Consumer Total Pharmaceuticals Vaccines Healthcare Other(a) Sanofi"],
+    ["Net sales", "30,688 7,229 5,080 \u2014 42,997"],
+    [
+        "Business operating income 11,043 3,168 1,810 (2,981) 13,040",
+        "",
+    ],
+]
+
+
+# ---------------------------------------------------------------------------
+# 1. Merged segment cells must never become a consolidated value
+# ---------------------------------------------------------------------------
+
+
+def test_merged_segment_row_never_yields_a_consolidated_value():
+    found = candidates_from_table(
+        SEGMENT_COLUMNS,
+        SEGMENT_ROWS,
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2022],
+    )
+    values = {round(candidate.value) for candidate in found}
+    assert 30688 not in values
+    assert 7229 not in values
+    assert 5080 not in values
+    # Anything this table still yields is a slice, never the group figure.
+    assert all(candidate.scope == "segment" for candidate in found)
+
+
+def test_segment_header_row_tags_an_otherwise_single_valued_row():
+    found = candidates_from_table(
+        ["(\u20ac million)", "2022"],
+        [
+            ["", "Pharmaceuticals Vaccines Consumer Healthcare Other Sanofi"],
+            ["Net sales", "30,688"],
+        ],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2022],
+    )
+    assert found
+    assert all(candidate.scope == "segment" for candidate in found)
+
+
+def test_region_label_on_the_row_tags_the_candidate():
+    found = candidates_from_table(
+        ["(\u20ac million)", "2023"],
+        [
+            ["Net sales - Europe", "10,392"],
+            ["Net sales - United States", "18,984"],
+        ],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2023],
+    )
+    assert {round(candidate.value) for candidate in found} == {10392, 18984}
+    assert all(candidate.scope == "segment" for candidate in found)
+
+
+def test_consolidated_key_figures_table_is_not_tagged_as_segment():
+    found = candidates_from_table(
+        ["(\u20ac million)", "2024", "2023"],
+        [
+            ["Net sales", "41,081", "37,817"],
+            ["Operating income", "10,656", "8,126"],
+        ],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2024, 2023],
+    )
+    assert found
+    assert all(candidate.scope is None for candidate in found)
+
+
+def test_regional_question_keeps_the_only_segment_table():
+    from app.agents.nodes import _select_series
+
+    candidate = FactCandidate(
+        period=2023,
+        value=18984,
+        unit="million",
+        currency="EUR",
+        document_id=DOC_2023,
+        document_title="Sanofi 20-F 2023",
+        document_doc_type=DocumentType.ANNUAL_REPORT,
+        document_fiscal_year=2023,
+        row_label="Net sales - United States",
+        page_number=283,
+        quote="Net sales - United States | 2023 | 18,984",
+        source_kind="table",
+        confidence=0.9,
+        scope="segment",
+        verified=True,
+    )
+    question = "What were Sanofi's net sales in the United States in FY2023?"
+    assert _select_series(
+        [candidate], [2023], question, "revenue", allow_segments=True
+    ) == {2023: candidate}
+    # A group question must still ignore the slice.
+    assert (
+        _select_series([candidate], [2023], "What were Sanofi's net sales in FY2023?", "revenue")
+        == {}
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. A segment/slice candidate never pairs into a contradiction
+# ---------------------------------------------------------------------------
+
+
+def _table_candidate(
+    value: float,
+    *,
+    fiscal_year: int,
+    document_id: UUID,
+    label: str = "Net sales",
+    scope: str | None = None,
+) -> FactCandidate:
+    return FactCandidate(
+        period=2022 if fiscal_year <= 2022 else fiscal_year,
+        value=value,
+        unit="million",
+        currency="EUR",
+        document_id=document_id,
+        document_title=f"Sanofi 20-F {fiscal_year}",
+        document_doc_type=DocumentType.ANNUAL_REPORT,
+        document_fiscal_year=fiscal_year,
+        row_label=label,
+        page_number=281,
+        quote=f"{label} | table | {value:g}",
+        source_kind="table",
+        confidence=0.6,
+        verified=True,
+        scope=scope,
+    )
+
+
+def test_merged_segment_value_never_contradicts_the_restated_group_value():
+    from app.agents.nodes import _detect_numeric_contradictions
+
+    segment = _table_candidate(
+        30688, fiscal_year=2022, document_id=DOC_2022, scope="segment"
+    )
+    restated = _table_candidate(37651, fiscal_year=2024, document_id=DOC_2024)
+    assert _detect_numeric_contradictions({"revenue": [segment, restated]}) == []
+
+
+def test_opella_slice_never_contradicts_the_group_value():
+    from app.agents.nodes import _detect_numeric_contradictions
+
+    opella = _table_candidate(
+        4884, fiscal_year=2023, document_id=DOC_2023, scope="discontinued"
+    )
+    group = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023)
+    assert _detect_numeric_contradictions({"revenue": [opella, group]}) == []
+
+
+# ---------------------------------------------------------------------------
+# 3. Regional questions must be treated as segment questions
+# ---------------------------------------------------------------------------
+
+
+def test_asks_segments_recognizes_regional_questions():
+    from app.agents.nodes import asks_segments
+
+    assert asks_segments(
+        "What were Sanofi's net sales in the United States in FY2023?"
+    )
+    assert asks_segments("Compare Sanofi revenue in Europe and China.")
+    assert asks_segments("Break down Sanofi's net sales by geography.")
+    assert not asks_segments(
+        "Compare Sanofi's net sales across FY2022, FY2023 and FY2024."
+    )
+    assert not asks_segments("Approximately how many employees did Sanofi have in FY2022?")
+
+
+# ---------------------------------------------------------------------------
+# 4. A mixed-perimeter series must carry an explicit warning
+# ---------------------------------------------------------------------------
+
+
+def _fin01_candidates() -> list[FactCandidate]:
+    """As-reported series (documents FY2022-FY2024) plus 2024 comparatives."""
+    return [
+        _table_candidate(
+            42997, fiscal_year=2022, document_id=DOC_2022, label="Revenue"
+        ),
+        _table_candidate(
+            43070, fiscal_year=2023, document_id=DOC_2023, label="Total net sales"
+        ),
+        _table_candidate(37651, fiscal_year=2024, document_id=DOC_2024),
+        _table_candidate(37817, fiscal_year=2024, document_id=DOC_2024),
+        _table_candidate(41081, fiscal_year=2024, document_id=DOC_2024),
+    ]
+
+
+def test_mixed_perimeter_series_warns_that_it_is_not_like_for_like():
+    from app.agents.nodes import _mixed_perimeter_note, _select_series
+
+    candidates = _fin01_candidates()
+    selected = _select_series(
+        candidates, [2022, 2023, 2024], "Compare Sanofi's net sales", "revenue"
+    )
+    assert {period: c.value for period, c in selected.items()} == {
+        2022: 42997,
+        2023: 43070,
+        2024: 41081,
+    }
+    note = _mixed_perimeter_note(selected, candidates, [2022, 2023, 2024], "revenue")
+    assert note is not None
+    lowered = note.lower()
+    assert "as-reported" in lowered
+    assert "like-for-like" in lowered
+    assert "opella" in lowered
+
+
+def test_consistent_single_document_series_carries_no_warning():
+    from app.agents.nodes import _mixed_perimeter_note
+
+    candidates = _fin01_candidates()
+    consistent = {
+        candidate.period: candidate
+        for candidate in candidates
+        if candidate.document_id == DOC_2024 and candidate.period in {2022, 2023, 2024}
+    }
+    assert {period: c.value for period, c in consistent.items()} == {
+        2022: 37651,
+        2023: 37817,
+        2024: 41081,
+    }
+    assert _mixed_perimeter_note(consistent, candidates, [2022, 2023, 2024]) is None
+
+
+def test_perimeter_warning_reaches_the_answer_gaps():
+    from app.agents.nodes import _mixed_perimeter_note, _select_series
+
+    candidates = _fin01_candidates()
+    selected = _select_series(
+        candidates, [2022, 2023, 2024], "Compare Sanofi's net sales", "revenue"
+    )
+    note = _mixed_perimeter_note(selected, candidates, [2022, 2023, 2024], "revenue")
+    assert note is not None
+    # The note lands in ``missing`` and is rendered as an evidence gap.
+    from app.agents.nodes import _deterministic_summary
+
+    plan = _plan_for_summary()
+    _headline, summary = _deterministic_summary(plan, [], [], [], [note], False)
+    assert "like-for-like" in summary.lower()
+
+
+def _plan_for_summary():
+    from app.agents.planner import ResearchPlan
+
+    return ResearchPlan(
+        intent="financial_comparison",
+        company="Sanofi",
+        metrics=["revenue"],
+        periods=[2022, 2023, 2024],
+        needs_financial=True,
+    )
