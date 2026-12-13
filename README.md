@@ -371,44 +371,54 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md).
 
 <!-- EVAL_SNAPSHOT_START -->
 Final run on the demo corpus with the real LLM (32 questions, run
-`55fe626f-1638-43ab-b84e-c2ef336de357`, dataset hash `7f8476be…`, commit
-`2e95430`, 596 s):
+`f737e257-b0b9-4864-b1c5-327d0e1c4ece`, dataset hash `7f8476be…`, commit
+`e46fe36`, 478 s):
 
 | Metric | Value |
 |---|---|
-| Questions / passed | 32 / 28 |
-| Pass rate (strict) | 0.875 |
+| Questions / passed | 32 / 25 |
+| Pass rate (strict) | 0.7812 |
 | Recall@5 / Precision@5 | 0.7941 / 0.2235 |
-| Answer accuracy | 0.9125 |
-| Faithfulness | 0.9931 |
-| Citation correctness | 0.9923 |
+| Answer accuracy | 0.8666 |
+| Faithfulness | 0.9937 |
+| Citation correctness | 0.9927 |
 | Unsupported claims | 0.0 |
-| Routing accuracy | 1.0 |
+| Routing accuracy | 0.9655 |
 | Tool selection accuracy | 1.0 |
 | Missing-info handling | 1.0 |
-| Contradiction detection | 1.0 |
+| Contradiction detection | 0.5 |
 | Permission enforcement | 1.0 |
-| Mean latency | 18,622.3 ms |
+| Mean latency | 14,943.1 ms |
 
 `pass_rate` is the strict benchmark metric: a question passes only when every
-applicable check passes. Breakdown of the 4 failures:
+applicable check passes. Breakdown of the 7 failures:
 
 - **3 retrieval recall@5 = 0** (`fin09`, `fin10`, `ret02`): the expected page
   was not in the top-5 passages; the answers themselves are correct and cited.
+- **`qua02` unexpected refusal**: the Opella disposal question returned
+  "Insufficient evidence" although relevant 20-F pages were retrieved.
 - **`qua09` expected answer content missing**: the on-topic R&D answer does not
   name Dupixent, so keyword coverage yields answer accuracy 0.333 for that
   question.
+- **`ret03` routing mismatch**: the high5+ environmental-programme question was
+  routed as `esg`, expected `qualitative`; the answer itself is correct.
+- **`con02` contradiction missed**: expected FY2023 Scope 1+2 values were
+  missing and the contradiction check did not run; the contradiction LLM call
+  returned empty content three times (`finish_reason=length`).
 
-There are **no wrong-number failures** and **no harness failures**. Recall
-recovered from 0.5392 to 0.7941 after dense embeddings switched to normalized
-input text and an employee-headcount plausibility guard was added. Precision@5
-remains structurally low (0.2235): most questions expect a single page against
-`k = 5` retrieved passages, so read recall before precision.
+There are **no wrong-number failures** and **no harness failures**. This
+post-merge run (table-extraction hardening included) is 25/32, down from
+28/32 on `2e95430`; the three extra failures are the `qua02` refusal, the
+`ret03` routing label and the `con02` contradiction check, not numeric errors.
+Recall recovered from 0.5392 to 0.7941 after dense embeddings switched to
+normalized input text and an employee-headcount plausibility guard was added.
+Precision@5 remains structurally low (0.2235): most questions expect a single
+page against `k = 5` retrieved passages, so read recall before precision.
 <!-- EVAL_SNAPSHOT_END -->
 
 ## Tests
 
-301 tests pass against PostgreSQL with hash embeddings and no LLM key; the
+363 tests pass against PostgreSQL with hash embeddings and no LLM key; the
 opt-in LightRAG integration test is skipped by default.
 
 ```bash

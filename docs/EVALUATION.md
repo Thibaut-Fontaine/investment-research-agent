@@ -48,25 +48,27 @@ the question, failing checks, the answer headline/summary and retrieval details.
 
 ## Final results
 
-Run `55fe626f-1638-43ab-b84e-c2ef336de357`, 32 questions, `deepseek-flash`,
-commit `2e95430`, dataset hash `7f8476bedc3aa307…`, 596 s, completed 2026-12-13.
+Run `f737e257-b0b9-4864-b1c5-327d0e1c4ece`, 32 questions, `deepseek-flash`,
+commit `e46fe36`, dataset hash `7f8476bedc3aa307…`, 478 s, completed 2026-12-13.
+This is the post-merge run with table-extraction hardening included; the
+previous run on `2e95430` passed 28/32 (see the git history for that report).
 
 | Metric | Value |
 |---|---|
-| Questions / passed | 32 / 28 |
-| Pass rate | 0.875 |
+| Questions / passed | 32 / 25 |
+| Pass rate | 0.7812 |
 | Recall@5 | 0.7941 |
 | Precision@5 | 0.2235 |
-| Answer accuracy | 0.9125 |
-| Faithfulness | 0.9931 |
-| Citation correctness | 0.9923 |
+| Answer accuracy | 0.8666 |
+| Faithfulness | 0.9937 |
+| Citation correctness | 0.9927 |
 | Unsupported claims | 0.0 |
-| Routing accuracy | 1.0 |
+| Routing accuracy | 0.9655 |
 | Tool selection accuracy | 1.0 |
 | Missing-info handling | 1.0 |
-| Contradiction detection | 1.0 |
+| Contradiction detection | 0.5 |
 | Permission enforcement | 1.0 |
-| Mean latency | 18,622.3 ms |
+| Mean latency | 14,943.1 ms |
 
 ### Failure breakdown
 
@@ -74,14 +76,23 @@ commit `2e95430`, dataset hash `7f8476bedc3aa307…`, 596 s, completed 2026-12-1
 |---|---|---|
 | `fin09` | recall@5 = 0 | Correct, cited answer; the expected page never entered the top-5 passages |
 | `fin10` | recall@5 = 0 | Correct, cited answer; expected page outside the top-5 |
-| `ret02` | recall@5 = 0 | Correct document identified; expected page not in top-5 |
+| `qua02` | unexpected refusal + content | Opella disposal question returned "Insufficient evidence" despite relevant 20-F pages in context |
 | `qua09` | answer content | On-topic R&D answer that does not name Dupixent; answer accuracy 0.333 |
+| `ret02` | recall@5 = 0 | Correct document identified; expected page not in top-5 |
+| `ret03` | routing mismatch | Routed as `esg`, expected `qualitative`; answer content correct |
+| `con02` | contradiction | Expected FY2023 Scope 1+2 values missing; contradiction LLM call returned empty content three times (`finish_reason=length`), so detection scored 0 |
 
-All 4 failures are retrieval-ranking or expected-content checks. There are no
-wrong-number failures and no harness failures: every numeric answer in the run
-is grounded. Recall recovered from 0.5392 to 0.7941 after dense embeddings
-moved to normalized input text and an employee-headcount plausibility guard
-stopped the implausible `employees = 420` extraction.
+All 7 failures are retrieval-ranking, routing/expected-content or one truncated
+contradiction call. There are no wrong-number failures and no harness failures:
+every numeric answer in the run is grounded. Recall recovered from 0.5392 to
+0.7941 after dense embeddings moved to normalized input text and an
+employee-headcount plausibility guard stopped the implausible `employees = 420`
+extraction.
+
+The pass rate fell from 0.875 (28/32) to 0.7812 (25/32) after the table
+hardening merge; the extra failures (`qua02`, `ret03`, `con02`) are reported
+as measured and have not been tuned away.
+
 
 ### Caveats
 
@@ -91,14 +102,17 @@ stopped the implausible `employees = 420` extraction.
 - **Precision@5 is structurally low (0.2235).** Most questions expect one
   source page against five retrieved passages, so the ceiling is roughly 0.2
   per question. Read recall before precision.
-- **One known false contradiction.** A merged regional table produces a
-  spurious 30,688 report in an unmerged extraction experiment. The system
-  surfaces contradictions for review; it does not decide between them.
+- **One known false contradiction and one missed one.** A merged regional table
+  produces a spurious 30,688 report in an unmerged extraction experiment, and
+  `con02` missed the expected FY2023 Scope 1+2 contradiction after the check's
+  LLM call returned empty content. The system surfaces contradictions for
+  review; it does not decide between them.
 - **Sanofi perimeter change.** FY2022–FY2023 are as reported, FY2024 excludes
   Opella, so multi-year comparisons across that boundary are not like-for-like.
 - **LightRAG is validated, not benchmarked at scale.** The graph layer was
-  exercised on a 5-chunk validation index; no large index was built, so the
-  32-question benchmark runs on standard hybrid retrieval.
+  exercised on a real 28-chunk Sanofi ESG index; no corpus-wide index was
+  built, and this benchmark runs with `LIGHTRAG_ENABLED=false` on standard
+  hybrid retrieval.
 - **No screenshots.** UI behaviour is described in [`DEMO.md`](DEMO.md), not
   captured as images.
 
