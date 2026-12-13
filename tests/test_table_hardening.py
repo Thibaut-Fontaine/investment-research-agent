@@ -445,6 +445,7 @@ def test_segment_label_requires_a_separator_or_an_explicit_hierarchy_word():
     assert is_segment_label("Net sales - United States")
     assert is_segment_label("Net sales - Europe")
     assert is_segment_label("Net sales - Consumer Healthcare")
+    assert is_segment_label("Net sales - U.S.")
     assert is_segment_label("Pharmaceuticals segment")
     assert not is_segment_label("Total net sales - Europe")
     # A value-column header names its segment directly.

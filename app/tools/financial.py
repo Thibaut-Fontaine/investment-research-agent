@@ -545,13 +545,14 @@ _SEGMENT_TERM = (
 #: A row label only names a segment when it separates the segment from the
 #: metric ("Net sales - Europe", "(Europe)", "Net sales: Europe"). A bare
 #: "Consumer Products" or "North America" row can be a consolidated line for a
-#: company whose reporting is organised that way (L'Or\u00e9al, Schneider), so it
+#: company whose reporting is organised that way (L'Oréal, Schneider), so it
 #: must never be silenced. Header cells may name a segment directly: a value
 #: column headed "Europe" *is* the segment.
 SEGMENT_LABEL_RE = re.compile(
     rf"(?:^|[\s\-–—:|(]){_SEGMENT_TERM}\s*\)"
     r"|[-–—:|]\s*"
-    rf"{_SEGMENT_TERM}\b",
+    # No trailing ``\b``: "Net sales - U.S." ends the label on a period.
+    rf"{_SEGMENT_TERM}(?![a-z])",
     re.IGNORECASE,
 )
 
@@ -561,7 +562,7 @@ _EXPLICIT_SEGMENT_WORD_RE = re.compile(
     r"\b(?:segments?|divisions?|business\s+units?)\b", re.IGNORECASE
 )
 
-_BARE_SEGMENT_TERM_RE = re.compile(rf"\b{_SEGMENT_TERM}\b", re.IGNORECASE)
+_BARE_SEGMENT_TERM_RE = re.compile(rf"(?<![a-z]){_SEGMENT_TERM}(?![a-z])", re.IGNORECASE)
 
 
 #: A row that labels the group total inside a segment table ("Total net
