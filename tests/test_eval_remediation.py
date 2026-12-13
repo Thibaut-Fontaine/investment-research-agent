@@ -188,6 +188,37 @@ def test_and_query_misses_but_or_query_finds_fiscal_year_page(
 
 
 @pytest.mark.integration
+def test_or_fallback_prefers_full_term_coverage(db_session, users):
+    """A page covering every term beats one that merely repeats a few terms."""
+    from app.retrieval.service import _lexical_or_rows
+
+    user = users[UserRole.EQUITY_ANALYST]
+    # The title carries no year, so only the chunk body can supply "2024".
+    document = _document(db_session, users, title="Sanofi Annual Report", year=2024)
+    _chunk(
+        db_session,
+        document,
+        90,
+        "Net sales net sales net sales net sales by product line and geography.",
+        embed=False,
+    )
+    complete = _chunk(
+        db_session,
+        document,
+        67,
+        "Our net sales for 2024 amounted to 41,081 million euros.",
+        embed=False,
+    )
+    db_session.commit()
+
+    rows = _lexical_or_rows(
+        db_session, user, "Sanofi net sales in FY2024", SearchFilters(company="Sanofi"), 10
+    )
+    assert rows
+    assert rows[0][0].id == complete.id
+
+
+@pytest.mark.integration
 def test_net_sales_query_returns_the_right_fiscal_year_page(
     db_session, users, sanofi_pages
 ):

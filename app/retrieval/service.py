@@ -5,12 +5,12 @@ import unicodedata
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Integer, Select, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.security import visibility_filter
-from app.db.models import Chunk, Document, DocumentStatus, User
+from app.db.models import Chunk, Document, DocumentStatus, DocumentType, User
 from app.ingestion.embeddings import get_embedder
 from app.schemas.research import (
     EvidenceItem,
@@ -37,6 +37,7 @@ _QUERY_STOPWORD_TEXT = """
     my myself no nor not now of off on once only or other our ours ourselves out over own
     please same she should show so some such tell than that the their theirs them
     themselves then there these they this those through to too under until up very was we
+    end period fiscal year years
     were what when where which while who whom why will with would you your yours yourself
     yourselves
     """
@@ -103,6 +104,86 @@ def _lexical_stmt(user: User, query: str, filters: SearchFilters) -> Select:
     # Rank fusion needs a deterministic best-first order; without it .limit()
     # returns heap order and RRF ranks are arbitrary.
     return _apply_filters(stmt, filters).order_by(rank.desc(), Chunk.id)
+
+
+def _coverage(
+    db: Session, chunk_ids: list, terms: list[str]
+) -> dict:
+    """How many of the significant terms each chunk contains."""
+    if not chunk_ids or not terms:
+        return {}
+    coverage_stmt = select(
+        Chunk.id,
+        *(
+            cast(
+                func.to_tsvector("english", Chunk.content).op("@@")(func.to_tsquery("english", term)),
+                Integer,
+            ).label(f"term_{index}")
+            for index, term in enumerate(terms)
+        ),
+    ).where(Chunk.id.in_(chunk_ids))
+    return {
+        row[0]: sum(int(value or 0) for value in row[1:])
+        for row in db.execute(coverage_stmt).all()
+    }
+
+
+def _lexical_or_rows(
+    db: Session,
+    user: User,
+    query: str,
+    filters: SearchFilters,
+    candidate_limit: int,
+) -> list:
+    """OR-fallback rows, ranked by term coverage then cover density.
+
+    ``ts_rank_cd`` alone rewards repetition: a table page that says "net sales"
+    a dozen times outranks the narrative page that says it once with the year.
+    Pages that cover more of the question's significant terms rank first, and
+    cover density only breaks ties, so a full-coverage page is never buried
+    under a repetitive partial match.
+    """
+    terms = normalize_query_terms(query)
+    if not terms:
+        return []
+    stmt = _lexical_or_stmt(user, query, filters)
+    if stmt is None:
+        return []
+    rows = db.execute(stmt.limit(candidate_limit * 4)).all()
+    if not rows:
+        return []
+    coverage = _coverage(db, [row[0].id for row in rows], terms)
+    rows.sort(key=lambda row: (-coverage.get(row[0].id, 0), -row[2], str(row[0].id)))
+    return rows[:candidate_limit]
+
+
+def _lexical_rows(
+    db: Session,
+    user: User,
+    query: str,
+    filters: SearchFilters,
+    candidate_limit: int,
+) -> list:
+    """The lexical branch: strict AND matches plus the OR fallback, coverage-ranked.
+
+    A question that names a fiscal year ("FY2024") can still match a handful of
+    rows on the strict query — typically pages where the literal token appears —
+    while the page that actually reports the figure only matches the widened
+    query. Merging both and ranking by term coverage keeps the best page.
+    """
+    and_rows = db.execute(_lexical_stmt(user, query, filters).limit(candidate_limit)).all()
+    terms = normalize_query_terms(query)
+    if not terms:
+        return and_rows
+    or_rows = _lexical_or_rows(db, user, query, filters, candidate_limit * 4)
+    merged: dict = {}
+    for row in [*and_rows, *or_rows]:
+        merged.setdefault(row[0].id, row)
+    rows = list(merged.values())
+    coverage = _coverage(db, list(merged), terms)
+    rows.sort(key=lambda row: (-coverage.get(row[0].id, 0), -row[2], str(row[0].id)))
+    return rows[:candidate_limit]
+
 
 
 def _lexical_or_stmt(user: User, query: str, filters: SearchFilters) -> Select | None:
@@ -177,32 +258,30 @@ def hybrid_search(
     # exact ties come back in arbitrary order. Break them here, before RRF
     # ranks are assigned, to keep the fused result reproducible.
     dense_rows = sorted(dense_rows, key=lambda row: (row[2], row[0].id))
-    lexical_rows = db.execute(
-        _lexical_stmt(user, query, filters).limit(candidate_limit)
-    ).all()
-    if len(lexical_rows) < min(candidate_limit, LEXICAL_MIN_ROWS):
-        # Strict conjunction found (almost) nothing: widen to any significant
-        # term, keeping the AND matches ahead of the OR-only rows.
-        or_stmt = _lexical_or_stmt(user, query, filters)
-        if or_stmt is not None:
-            seen = {row[0].id for row in lexical_rows}
-            for row in db.execute(or_stmt.limit(candidate_limit)).all():
-                if row[0].id in seen:
-                    continue
-                lexical_rows.append(row)
-                seen.add(row[0].id)
-            lexical_rows = lexical_rows[:candidate_limit]
+    lexical_rows = _lexical_rows(db, user, query, filters, candidate_limit)
 
     scores: dict[UUID, float] = defaultdict(float)
     chunk_map: dict[UUID, tuple[Chunk, Document]] = {}
+    # A question that names a fiscal year is about the report for that year:
+    # earlier and later reports restate the figure, so their pages must not
+    # crowd out the document that actually reports it.
+    query_years = {int(term) for term in terms if re.fullmatch(r"(?:19|20)\d{2}", term)}
+
+    def weight(document: Document) -> float:
+        # Environmental and sustainability statements are multi-year by design,
+        # so only an annual report gets the "report for this year" boost.
+        if document.doc_type == DocumentType.ANNUAL_REPORT and document.fiscal_year in query_years:
+            return 1.5
+        return 1.0
+
     for rank, row in enumerate(dense_rows):
         chunk, document = row[0], row[1]
         chunk_map[chunk.id] = (chunk, document)
-        scores[chunk.id] += 1.0 / (cfg.rrf_k + rank + 1)
+        scores[chunk.id] += weight(document) / (cfg.rrf_k + rank + 1)
     for rank, row in enumerate(lexical_rows):
         chunk, document = row[0], row[1]
         chunk_map[chunk.id] = (chunk, document)
-        scores[chunk.id] += 1.0 / (cfg.rrf_k + rank + 1)
+        scores[chunk.id] += weight(document) / (cfg.rrf_k + rank + 1)
 
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]
     results: list[EvidenceItem] = []
