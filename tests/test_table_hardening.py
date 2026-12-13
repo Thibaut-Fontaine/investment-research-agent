@@ -572,3 +572,13 @@ def test_perimeter_note_is_computed_after_the_extraction_fallback(monkeypatch):
     assert set(captured["selected"]) == {2022, 2023}
     assert prose_2022 in captured["candidates"]
     assert "PERIMETER-NOTE" in result["missing"]
+
+
+def test_company_name_containing_a_region_does_not_restrict_selection():
+    from app.agents.nodes import _select_series
+
+    group = _table_candidate(1000, fiscal_year=2023, document_id=DOC_2023)
+    question = "What were Air France's net sales in FY2023?"
+    assert _select_series(
+        [group], [2023], question, "revenue", allow_segments=True, company="Air France"
+    ) == {2023: group}

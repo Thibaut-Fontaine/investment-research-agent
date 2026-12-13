@@ -346,6 +346,7 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
             metric,
             allow_discontinued=allow_discontinued,
             allow_segments=allow_segments,
+            company=plan.company,
         )
 
         unresolved = [p for p in periods if p not in selected]
@@ -545,23 +546,23 @@ def asks_segments(question: str) -> bool:
 #: "North America" is not also read as "Americas". The label side reuses these
 #: patterns: a row labelled "United States" is the slice a question names.
 _REGION_TERMS: tuple[tuple[str, str], ...] = (
-    ("united states", r"united\s+states|(?<![a-z])u\.s\.?(?![a-z])|\busa\b"),
-    ("north america", r"north\s+america"),
-    ("latin america", r"latin\s+america|south\s+america"),
-    ("rest of the world", r"rest\s+of\s+the\s+world|other\s+countries"),
-    ("middle east", r"middle\s+east"),
-    ("united kingdom", r"united\s+kingdom|(?<![a-z])uk(?![a-z])"),
-    ("americas", r"americas?"),
-    ("europe", r"europe(?:an)?"),
-    ("france", r"france"),
-    ("germany", r"germany"),
-    ("china", r"china"),
-    ("japan", r"japan"),
-    ("asia", r"asia(?:n)?"),
-    ("africa", r"africa"),
-    ("emea", r"emea"),
-    ("india", r"india"),
-    ("brazil", r"brazil"),
+    ("united states", r"\bunited\s+states\b|(?<![a-z])u\.s\.?(?![a-z])|\busa\b"),
+    ("north america", r"\bnorth\s+america\b"),
+    ("latin america", r"\b(?:latin|south)\s+america\b"),
+    ("rest of the world", r"\brest\s+of\s+the\s+world\b|\bother\s+countries\b"),
+    ("middle east", r"\bmiddle\s+east\b"),
+    ("united kingdom", r"\bunited\s+kingdom\b|(?<![a-z])uk(?![a-z])"),
+    ("americas", r"\bamericas?\b"),
+    ("europe", r"\beurope(?:an)?s?\b"),
+    ("france", r"\bfrance\b"),
+    ("germany", r"\bgermany\b"),
+    ("china", r"\bchina\b"),
+    ("japan", r"\bjapan\b"),
+    ("asia", r"\basian?s?\b"),
+    ("africa", r"\bafrica(?:n)?s?\b"),
+    ("emea", r"\bemea\b"),
+    ("india", r"\bindia\b"),
+    ("brazil", r"\bbrazil\b"),
 )
 
 
@@ -589,6 +590,7 @@ def _select_series(
     *,
     allow_discontinued: bool = False,
     allow_segments: bool = False,
+    company: str | None = None,
 ) -> dict[int, FactCandidate]:
     """Pick one comparable series across ``periods``.
 
@@ -623,8 +625,12 @@ def _select_series(
     # A question that names a region or country must be answered from that
     # slice, never from the group total. "Net sales in the United States"
     # otherwise ties on row-label overlap with "Net sales" and can resolve to
-    # the consolidated figure.
-    requested_regions = named_regions(metric_query) if allow_segments else set()
+    # the consolidated figure. The company name is removed first so a name that
+    # contains a region ("Air France") is not mistaken for a regional request.
+    scope_text = metric_query
+    if company:
+        scope_text = re.sub(re.escape(company), " ", scope_text, flags=re.IGNORECASE)
+    requested_regions = named_regions(scope_text) if allow_segments else set()
     if requested_regions:
         groups = {
             period: [
