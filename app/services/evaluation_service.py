@@ -59,7 +59,24 @@ def git_commit() -> str | None:
         return None
 
 
-def create_run(db: Session, dataset_hash: str, settings: Settings, llm: LLMClient) -> EvaluationRun:
+def create_run(
+    db: Session,
+    dataset_hash: str,
+    settings: Settings,
+    llm: LLMClient,
+    *,
+    keep_facts: bool = False,
+) -> EvaluationRun:
+    """Create an evaluation run, clearing the derived fact cache first.
+
+    ``financial_facts`` is a cache of rows derived by earlier runs; a fresh run
+    must not inherit stale or mistyped values (an 18.8% tax rate stored as net
+    income would be reused as if reported). ``keep_facts=True`` is the explicit
+    opt-out. Normal research requests never call this function, so derived
+    facts survive ordinary questions.
+    """
+    if not keep_facts:
+        reset_derived_facts(db)
     run = EvaluationRun(
         status="running",
         dataset_hash=dataset_hash,

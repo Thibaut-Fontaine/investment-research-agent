@@ -17,7 +17,6 @@ from app.services.evaluation_service import (
     create_run,
     execute_run,
     load_dataset,
-    reset_derived_facts,
 )
 
 
@@ -43,14 +42,12 @@ def main() -> None:
         admin = session.scalar(select(User).where(User.role == UserRole.ADMINISTRATOR))
         if admin is None:
             raise SystemExit("No admin user. Run scripts/seed_users.py first.")
-        if not args.keep_facts:
-            # financial_facts is a cache of derived rows; a run must not inherit
-            # values extracted (or mistyped) by an earlier run.
-            cleared = reset_derived_facts(session)
-            session.commit()
-            print(f"cleared {cleared} derived financial fact(s)")
         llm = NullLLM() if args.offline else get_llm(settings)
-        run = create_run(session, dataset_hash, settings, llm)
+        # create_run clears the derived financial_facts cache unless
+        # --keep-facts is passed; the API path gets the same default.
+        run = create_run(
+            session, dataset_hash, settings, llm, keep_facts=args.keep_facts
+        )
         run = execute_run(
             session,
             run,
