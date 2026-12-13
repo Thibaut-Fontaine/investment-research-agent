@@ -131,6 +131,23 @@ def test_regional_question_keeps_the_only_segment_table():
     )
 
 
+def test_total_row_inside_a_segment_table_stays_consolidated():
+    """Sanofi 20-F FY2023 p.75: a 'Total net sales' row under segment rows."""
+    found = candidates_from_table(
+        ["", "2023", "", ""],
+        [
+            ["Biopharma segment", "37,890", "37,812", "+0.2 % +5.1 %"],
+            ["Consumer Healthcare segment", "5,180", "5,185", "-0.1 % +6.3 %"],
+            ["Total net sales 43,070 42,997 +0.2 % +5.3 %", "", "", ""],
+        ],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2023],
+    )
+    total = [candidate for candidate in found if round(candidate.value) == 43070]
+    assert total
+    assert all(candidate.scope is None for candidate in total)
+
+
 # ---------------------------------------------------------------------------
 # 2. A segment/slice candidate never pairs into a contradiction
 # ---------------------------------------------------------------------------
