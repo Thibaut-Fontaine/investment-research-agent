@@ -583,3 +583,118 @@ def test_company_name_containing_a_region_does_not_restrict_selection():
     assert _select_series(
         [group], [2023], question, "revenue", allow_segments=True, company="Air France"
     ) == {2023: group}
+
+
+# ---------------------------------------------------------------------------
+# 4. Flattened multi-year ESG rows (Sanofi FY2023 CSR p.55 vs FY2024 p.38)
+# ---------------------------------------------------------------------------
+
+# Layout extraction merges every year value into the first year column:
+# 2023 | 2022 | 2019 Change ... and the row cell holds all three figures.
+CSR_2023_COLUMNS = [
+    "Greenhouse gases (Tonnes of CO2e)(a) 2",
+    "",
+    "2023",
+    "2022",
+    "2019 Change (baseline year) vs 2019 (%)",
+    "",
+]
+CSR_2023_ROWS = [
+    [
+        "Direct emissions Scope 1 (b) Direct emissions from medical rep vehicle fleet "
+        "Scope 2 (b) Indirect emissions (market based) Indirect Emissions (location based)",
+        "",
+        "297,700 43,294 109,367",
+        "324,521 47,450 140,590",
+        "367,074 -19 % 78,278 -45 % 286,381 -62 % 375,159 -9 %",
+        "",
+    ],
+    ["", "", "341,643", "355,896", "", ""],
+    ["Total (b) Scope 1 and 2 (market based)", "", "450,361 512,561 731,733", "", "", "-38 %"],
+    ["", "CO2e Intensity in g /Turnover (c)", "10.5", "11.9", "20.3", "-48 %"],
+]
+
+STATEMENT_2024_COLUMNS = ["", "2024", "2019 2023 2022 (Baseline)", "% variation 2030 2045", ""]
+STATEMENT_2024_ROWS = [
+    ["Scope 1 GHG emissions", "", "", "", ""],
+    [
+        "Gross Scope 1 emissions (tCO2e) 2 Percentage of Scope 1 GHG emissions from "
+        "regulated emission trading schemes (%)(a)",
+        "298,485 12.0%",
+        "332,470 362,136 436,420 -31.6 % 13.0 % 18.0 % 19.0 % -36.8 %",
+        "",
+        "",
+    ],
+    ["Scope 2 GHG emissions", "", "", "", ""],
+    [
+        "Gross location-based Scope 2 GHG emissions (tCO2e) 2 "
+        "Gross market-based Scope 2 GHG emissions (tCO2e) 2",
+        "318,252 75,864",
+        "332,149 357,449 371,295 -14.3 % 90,752 139,941 271,349 -72.0 %",
+        "",
+        "",
+    ],
+    ["TOTAL SCOPE 1 & 2 (market-based) (tCO2e) 2", "374,349", "423,222 502,077 707,769 -47.1 %", "", "318,496"],
+]
+
+SCOPE_ALIASES = ["scope 1 and 2", "scope 1 & 2"]
+
+
+def _scope_candidates(columns, rows, periods):
+    return candidates_from_table(
+        columns,
+        rows,
+        aliases=SCOPE_ALIASES,
+        periods=periods,
+        metric="scope1_2_emissions",
+    )
+
+
+def test_flattened_2023_csr_emissions_row_is_extracted():
+    found = _scope_candidates(CSR_2023_COLUMNS, CSR_2023_ROWS, [2023, 2022, 2019])
+    assert {(c.period, round(c.value)) for c in found} == {
+        (2023, 450361),
+        (2022, 512561),
+        (2019, 731733),
+    }
+
+
+def test_flattened_2023_csr_row_contradicts_the_2024_restatement():
+    from app.agents.nodes import _detect_numeric_contradictions
+
+    csr = _scope_candidates(CSR_2023_COLUMNS, CSR_2023_ROWS, [2023])
+    statement = _scope_candidates(STATEMENT_2024_COLUMNS, STATEMENT_2024_ROWS, [2023])
+    assert {(c.period, round(c.value)) for c in csr} == {(2023, 450361)}
+    assert {(c.period, round(c.value)) for c in statement} == {(2023, 423222)}
+
+    def as_fact(candidate, document_id, title, page):
+        return FactCandidate(
+            period=candidate.period,
+            value=candidate.value,
+            unit=candidate.unit,
+            currency=candidate.currency,
+            document_id=document_id,
+            document_title=title,
+            document_doc_type=DocumentType.ESG_REPORT,
+            document_fiscal_year=2023,
+            row_label=candidate.row_label,
+            column_header=candidate.column_header,
+            page_number=page,
+            quote=f"{candidate.row_label} | {candidate.column_header} | {candidate.value:g}",
+            source_kind="table",
+            confidence=candidate.confidence,
+        )
+
+    contradictions = _detect_numeric_contradictions(
+        {
+            "scope1_2_emissions": [
+                as_fact(csr[0], DOC_2023, "2023 CSR", 55),
+                as_fact(statement[0], DOC_2024, "2024 Sustainability Statement", 38),
+            ]
+        }
+    )
+    assert len(contradictions) == 1
+    assert {contradictions[0].source_a.value, contradictions[0].source_b.value} == {
+        450361.0,
+        423222.0,
+    }

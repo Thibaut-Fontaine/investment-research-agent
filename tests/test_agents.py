@@ -335,6 +335,70 @@ def test_broaden_step_keeps_the_requested_document_scope(db_session, users):
     assert all(call.filters.document_ids == [target] for call in tool.calls)
 
 
+def _report_ctx(db_session, users) -> ResearchContext:
+    user = users[UserRole.EQUITY_ANALYST]
+    ctx = ResearchContext(
+        db=db_session,
+        user=user,
+        settings=get_settings(),
+        llm=NullLLM(),
+        corpus=CorpusContext(companies={"Sanofi": [2024]}, doc_types=[]),
+        tool=ToolRunner(db_session, user),
+    )
+    ctx.add_evidence(
+        EvidenceItem(
+            chunk_id=uuid4(),
+            document_id=uuid4(),
+            document_title="Sanofi 20-F 2024",
+            company="Sanofi",
+            doc_type=DocumentType.ANNUAL_REPORT,
+            fiscal_year=2024,
+            page_number=225,
+            excerpt="Opella, the consumer healthcare business, is presented as discontinued operations.",
+        )
+    )
+    return ctx
+
+
+def _report_state(intent: str, needs_financial: bool) -> dict:
+    return {
+        "question": "What does Sanofi say about the Opella disposal?",
+        "plan": ResearchPlan(
+            company="Sanofi",
+            intent=intent,
+            needs_financial=needs_financial,
+        ),
+        "facts": [],
+        "comparisons": [],
+        "contradictions": [],
+        "missing": [],
+        "refusal": False,
+        "agents_run": [],
+    }
+
+
+def test_qualitative_plan_without_facts_is_not_a_financial_refusal(db_session, users):
+    """A qualitative question must not be refused just because a stale
+    ``needs_financial`` flag is set and no financial fact exists."""
+    result = report_node(
+        _report_state("qualitative", needs_financial=True), _report_ctx(db_session, users)
+    )
+    answer = result["answer"]
+    assert answer.refusal is False
+    assert not any("No verified financial figure" in item for item in answer.missing_evidence)
+
+
+def test_financial_plan_without_verified_facts_still_refuses(db_session, users):
+    """Genuine financial questions keep the refusal when no figure is verified."""
+    result = report_node(
+        _report_state("financial_comparison", needs_financial=True),
+        _report_ctx(db_session, users),
+    )
+    answer = result["answer"]
+    assert answer.refusal is True
+    assert any("No verified financial figure" in item for item in answer.missing_evidence)
+
+
 def test_confidence_is_low_when_no_fact_was_verified(db_session, users):
     user = users[UserRole.EQUITY_ANALYST]
     ctx = ResearchContext(

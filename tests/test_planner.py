@@ -1,4 +1,5 @@
-from app.agents.planner import CorpusContext, heuristic_plan
+from app.agents.llm import LLMResult
+from app.agents.planner import CorpusContext, heuristic_plan, plan_research
 
 CORPUS = CorpusContext(
     companies={
@@ -8,6 +9,31 @@ CORPUS = CorpusContext(
     },
     doc_types=["annual_report", "esg_report"],
 )
+
+SANOFI_CORPUS = CorpusContext(
+    companies={"Sanofi": [2022, 2023, 2024]},
+    doc_types=["annual_report", "esg_report", "presentation"],
+)
+
+
+class _StubPlanLLM:
+    """Configured planner stub returning a canned JSON plan."""
+
+    configured = True
+    model = "stub-plan"
+
+    def __init__(self, plan: dict) -> None:
+        self.plan = plan
+
+    def complete_json(
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int = 2000,
+        temperature: float | None = None,
+    ) -> LLMResult:
+        return LLMResult(data=self.plan, raw_text="{}", model=self.model, latency_ms=0.0)
 
 
 def test_planner_detects_company_metric_periods():
@@ -63,6 +89,54 @@ def test_pipeline_question_stays_qualitative():
     )
     assert plan.intent == "qualitative"
     assert plan.needs_financial is False
+
+
+def test_llm_cannot_mark_a_qualitative_question_as_financial():
+    """The Opella disposal question is qualitative; a ``needs_financial`` flag
+    from the planner LLM must not send it down the financial refusal path."""
+    llm = _StubPlanLLM(
+        {
+            "intent": "qualitative",
+            "company": "Sanofi",
+            "metrics": [],
+            "periods": [],
+            "needs_financial": True,
+            "needs_tables": True,
+            "out_of_scope": False,
+            "search_query": "Sanofi Opella disposal",
+            "sub_questions": [],
+            "reasoning": "stub",
+        }
+    )
+    plan, used_llm = plan_research(
+        "What does Sanofi say about the Opella disposal?", SANOFI_CORPUS, llm
+    )
+    assert used_llm is True
+    assert plan.intent == "qualitative"
+    assert plan.needs_financial is False
+
+
+def test_llm_financial_question_keeps_financial_requirement():
+    llm = _StubPlanLLM(
+        {
+            "intent": "financial_comparison",
+            "company": "Sanofi",
+            "metrics": ["revenue"],
+            "periods": [2023, 2024],
+            "needs_financial": True,
+            "needs_tables": True,
+            "out_of_scope": False,
+            "search_query": "Sanofi net sales 2023 2024",
+            "sub_questions": [],
+            "reasoning": "stub",
+        }
+    )
+    plan, used_llm = plan_research(
+        "Compare Sanofi's net sales in FY2023 and FY2024.", SANOFI_CORPUS, llm
+    )
+    assert used_llm is True
+    assert plan.intent == "financial_comparison"
+    assert plan.needs_financial is True
 
 
 def test_emissions_specificity():
