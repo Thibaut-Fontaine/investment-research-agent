@@ -20,11 +20,48 @@ import logging
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.db.models import DocumentType
 from app.db.session import get_session_factory
-from app.lightrag.indexer import run_index
+from app.lightrag.indexer import PageRange, run_index
 from app.lightrag.service import get_engine
 
 logger = logging.getLogger(__name__)
+
+
+def _page_range(value: str) -> PageRange:
+    try:
+        start_text, end_text = value.split("-", 1)
+        start, end = int(start_text), int(end_text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"page range must look like START-END, got {value!r}"
+        ) from exc
+    if start < 1 or end < start:
+        raise argparse.ArgumentTypeError(f"invalid page range {value!r}")
+    return (start, end)
+
+
+def _split_keywords(values: list[str] | None) -> list[str]:
+    keywords: list[str] = []
+    for value in values or ():
+        keywords.extend(part for part in value.split(",") if part.strip())
+    return keywords
+
+
+def _format_pages(pages: list[int]) -> str:
+    if not pages:
+        return "-"
+    ordered = sorted(set(pages))
+    spans: list[str] = []
+    start = previous = ordered[0]
+    for page in ordered[1:]:
+        if page == previous + 1:
+            previous = page
+            continue
+        spans.append(f"{start}-{previous}" if start != previous else str(start))
+        start = previous = page
+    spans.append(f"{start}-{previous}" if start != previous else str(start))
+    return ",".join(spans)
 
 
 def main() -> None:
@@ -44,6 +81,33 @@ def main() -> None:
         "--max-chunks",
         type=int,
         help="Override LIGHTRAG_MAX_CHUNKS for this run.",
+    )
+    parser.add_argument(
+        "--doc-type",
+        action="append",
+        choices=[doc_type.value for doc_type in DocumentType],
+        dest="doc_types",
+        help="Document type to index (repeatable; default: annual/ESG/presentation).",
+    )
+    parser.add_argument(
+        "--keyword",
+        "--keywords",
+        action="append",
+        dest="keywords",
+        help=(
+            "Only chunks containing this case-insensitive keyword "
+            "(repeatable or comma-separated)."
+        ),
+    )
+    parser.add_argument(
+        "--page-range",
+        action="append",
+        type=_page_range,
+        dest="page_ranges",
+        help=(
+            "Only chunks in this inclusive page range, e.g. 26-31. Repeat to "
+            "split the chunk budget evenly across several report sections."
+        ),
     )
     parser.add_argument(
         "--reindex",
@@ -83,11 +147,16 @@ def main() -> None:
             session,
             settings,
             companies=args.companies,
+            doc_types=[DocumentType(value) for value in args.doc_types]
+            if args.doc_types
+            else None,
             max_chunks=args.max_chunks,
             limit=args.limit,
             reindex=args.reindex,
             dry_run=args.dry_run,
             public_only=not args.include_restricted,
+            keywords=_split_keywords(args.keywords),
+            page_ranges=args.page_ranges,
         )
     finally:
         session.close()
@@ -96,6 +165,10 @@ def main() -> None:
         f"companies={report.companies} chunks={report.selected_chunks} "
         f"expected_documents={report.expected_documents} "
         f"collapsed={report.collapsed_documents} dry_run={report.dry_run}"
+    )
+    print(
+        f"doc_types={report.document_types} pages={_format_pages(report.selected_pages)} "
+        f"keywords={report.keywords} page_ranges={report.page_ranges}"
     )
     print(
         f"estimated_calls={report.estimated_llm_calls} "

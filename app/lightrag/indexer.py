@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import EMBEDDING_DIM, Settings, get_settings
@@ -41,6 +41,39 @@ INPUT_USD_PER_MILLION = 0.30
 OUTPUT_USD_PER_MILLION = 1.20
 
 InsertFn = Callable[[list[str], list[str], list[str]], int]
+PageRange = tuple[int, int]
+
+
+def normalise_keywords(keywords: Iterable[str] | None) -> tuple[str, ...]:
+    """Case-insensitive, de-duplicated keywords in caller order."""
+    seen: dict[str, None] = {}
+    for keyword in keywords or ():
+        cleaned = str(keyword).strip().lower()
+        if cleaned:
+            seen.setdefault(cleaned, None)
+    return tuple(seen)
+
+
+def normalise_page_ranges(page_ranges: Iterable[PageRange] | None) -> list[PageRange]:
+    ranges: list[PageRange] = []
+    for start, end in page_ranges or ():
+        if start < 1 or end < start:
+            raise ValueError(f"invalid page range {start}-{end}")
+        ranges.append((int(start), int(end)))
+    return ranges
+
+
+def _sort_key(row: tuple[Chunk, Document]) -> tuple[object, ...]:
+    chunk, document = row
+    doc_type = getattr(document.doc_type, "value", document.doc_type)
+    return (
+        document.company,
+        -document.fiscal_year,
+        str(doc_type),
+        chunk.page_number,
+        chunk.chunk_index,
+        str(chunk.id),
+    )
 
 
 class IndexIntegrityError(RuntimeError):
@@ -98,17 +131,21 @@ class IndexReport:
     estimated_cost_usd: float
     indexed_documents: int = 0
     source_map_entries: int = 0
+    selected_pages: list[int] = field(default_factory=list)
+    document_types: list[str] = field(default_factory=list)
+    keywords: list[str] = field(default_factory=list)
+    page_ranges: list[PageRange] = field(default_factory=list)
 
 
-def select_chunks(
-    db: Session,
+def _selection_stmt(
     *,
     companies: Iterable[str],
-    doc_types: Iterable[DocumentType] = INDEX_DOC_TYPES,
-    max_chunks: int,
-    public_only: bool = True,
-) -> list[tuple[Chunk, Document]]:
-    """Deterministically pick at most ``max_chunks`` ready, readable chunks."""
+    doc_types: Iterable[DocumentType],
+    public_only: bool,
+    keywords: tuple[str, ...],
+    page_range: PageRange | None,
+    limit: int,
+):
     stmt = (
         select(Chunk, Document)
         .join(Document, Chunk.document_id == Document.id)
@@ -121,14 +158,95 @@ def select_chunks(
         # entity descriptions aggregate text and cannot be RBAC-filtered later.
         for role in PUBLIC_ROLES:
             stmt = stmt.where(Document.allowed_roles.contains([role]))
-    stmt = stmt.order_by(
+    if keywords:
+        # Literal, case-insensitive substring match; escape SQL wildcards so a
+        # keyword such as "100%" cannot widen the selection.
+        stmt = stmt.where(
+            or_(
+                *[
+                    Chunk.content.ilike(
+                        f"%{_escape_like(keyword)}%", escape="\\"
+                    )
+                    for keyword in keywords
+                ]
+            )
+        )
+    if page_range is not None:
+        start, end = page_range
+        stmt = stmt.where(and_(Chunk.page_number >= start, Chunk.page_number <= end))
+    return stmt.order_by(
         Document.company,
         Document.fiscal_year.desc(),
         Document.doc_type,
         Chunk.page_number,
         Chunk.chunk_index,
-    ).limit(max_chunks)
-    return list(db.execute(stmt).all())
+        Chunk.id,
+    ).limit(limit)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def select_chunks(
+    db: Session,
+    *,
+    companies: Iterable[str],
+    doc_types: Iterable[DocumentType] = INDEX_DOC_TYPES,
+    max_chunks: int,
+    public_only: bool = True,
+    keywords: Iterable[str] | None = None,
+    page_ranges: Iterable[PageRange] | None = None,
+) -> list[tuple[Chunk, Document]]:
+    """Deterministically pick at most ``max_chunks`` ready, readable chunks.
+
+    ``keywords`` is an OR filter on chunk text. Multiple ``page_ranges`` split
+    the budget round-robin so one bounded index still covers every requested
+    section (for example climate pages and later water/biodiversity pages).
+    """
+    if max_chunks < 1:
+        return []
+    normalised_keywords = normalise_keywords(keywords)
+    ranges = normalise_page_ranges(page_ranges)
+    selected_companies = tuple(companies)
+    selected_types = tuple(doc_types)
+
+    def fetch(page_range: PageRange | None, limit: int):
+        return list(
+            db.execute(
+                _selection_stmt(
+                    companies=selected_companies,
+                    doc_types=selected_types,
+                    public_only=public_only,
+                    keywords=normalised_keywords,
+                    page_range=page_range,
+                    limit=limit,
+                )
+            ).all()
+        )
+
+    if len(ranges) <= 1:
+        return fetch(ranges[0] if ranges else None, max_chunks)
+
+    buckets = [fetch(page_range, max_chunks) for page_range in ranges]
+    rows: list[tuple[Chunk, Document]] = []
+    seen: set[str] = set()
+    while len(rows) < max_chunks and any(buckets):
+        progressed = False
+        for bucket in buckets:
+            while bucket and len(rows) < max_chunks:
+                chunk, document = bucket.pop(0)
+                chunk_id = str(chunk.id)
+                if chunk_id in seen:
+                    continue
+                seen.add(chunk_id)
+                rows.append((chunk, document))
+                progressed = True
+                break
+        if not progressed:
+            break
+    rows.sort(key=_sort_key)
+    return rows
 
 
 def build_plan(rows: Iterable[tuple[Chunk, Document]]) -> IndexPlan:
@@ -196,11 +314,15 @@ def run_index(
     reindex: bool = False,
     dry_run: bool = False,
     public_only: bool = True,
+    keywords: Iterable[str] | None = None,
+    page_ranges: Iterable[PageRange] | None = None,
     insert_fn: InsertFn | None = None,
 ) -> IndexReport:
     settings = settings or get_settings()
     selected_companies = companies or list(settings.lightrag_companies)
     selected_types = tuple(doc_types) if doc_types else INDEX_DOC_TYPES
+    normalised_keywords = normalise_keywords(keywords)
+    normalised_ranges = normalise_page_ranges(page_ranges)
     budget = max_chunks or settings.lightrag_max_chunks
     if limit is not None:
         budget = min(budget, limit)
@@ -211,6 +333,8 @@ def run_index(
         doc_types=selected_types,
         max_chunks=budget,
         public_only=public_only,
+        keywords=normalised_keywords,
+        page_ranges=normalised_ranges,
     )
     rows = rows[:budget]
     plan = build_plan(rows)
@@ -227,6 +351,10 @@ def run_index(
         estimated_input_tokens=input_tokens,
         estimated_output_tokens=output_tokens,
         estimated_cost_usd=cost,
+        selected_pages=[entry.page_number for entry in plan.entries],
+        document_types=sorted({entry.doc_type for entry in plan.entries}),
+        keywords=list(normalised_keywords),
+        page_ranges=normalised_ranges,
     )
     if dry_run or not plan.entries:
         return report
