@@ -23,6 +23,10 @@ class ResearchContext:
     request_filters: SearchFilters | None = None
     evidence: list[EvidenceItem] = field(default_factory=list)
     _by_chunk: dict[UUID, EvidenceItem] = field(default_factory=dict)
+    # Evidence ids contributed by the optional knowledge-graph layer. They are
+    # ordinary page-cited evidence items; the ids are tracked only so reporting
+    # can cite them and explain where they came from.
+    graph_evidence_ids: set[str] = field(default_factory=set)
     used_llm: bool = False
     llm_calls: int = 0
 
@@ -71,6 +75,26 @@ class ResearchContext:
             if item.evidence_id == evidence_id:
                 return item
         return None
+
+    def has_chunk(self, chunk_id: UUID) -> bool:
+        return chunk_id in self._by_chunk
+
+    def has_page_excerpt(self, document_id: UUID, page_number: int, excerpt: str) -> bool:
+        """True when the same passage is already stored for this page.
+
+        Graph retrieval can return a different chunk id for a passage that
+        normal retrieval already cited, so page-level deduplication needs the
+        excerpt, not just the primary key.
+        """
+        needle = " ".join(excerpt.split())[:200]
+        if not needle:
+            return False
+        return any(
+            item.document_id == document_id
+            and item.page_number == page_number
+            and " ".join(item.excerpt.split())[:200] == needle
+            for item in self.evidence
+        )
 
     def evidence_for(self, evidence_ids: list[str]) -> list[EvidenceItem]:
         wanted = set(evidence_ids)

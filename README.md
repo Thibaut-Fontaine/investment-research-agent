@@ -123,6 +123,83 @@ cd frontend && npm install && npm run dev
 The database is exposed on host port **5434** to avoid collisions with other
 local PostgreSQL instances.
 
+## Optional knowledge-graph index (LightRAG)
+
+The retrieval pipeline is unchanged by default. An optional graph layer adds
+entity/relation context and a typed `lightrag_query` tool; it is **disabled**
+unless all of the following are true: `LIGHTRAG_ENABLED=true`, an index exists
+under `data/lightrag/<workspace>/source_map.json`, and the LLM key is set.
+
+```bash
+cp .env.example .env          # set LLM_API_KEY, LIGHTRAG_ENABLED=true
+.venv/bin/python scripts/index_lightrag.py --dry-run          # selection + cost estimate
+.venv/bin/python scripts/index_lightrag.py --limit 50         # bounded build, Sanofi only
+.venv/bin/python scripts/index_lightrag.py --reindex          # rebuild from scratch
+```
+
+- Pinned to `lightrag-hku==1.5.7`, the last release supporting Python 3.10.
+  Do not install the similarly named `lightrag` package.
+- File-backed storages (`JsonKVStorage`, `NanoVectorDBStorage`,
+  `NetworkXStorage`) under `data/lightrag/investment_research/`; generated data
+  is gitignored and never committed.
+- One LightRAG document per stored page chunk (`ids=[chunk_id]`,
+  `file_path=sanofi/2024/annual_report/<doc>_p042_c03.txt`). LightRAG keeps only
+  the basename, so the filename carries document identity; the sidecar
+  `source_map.json` resolves both the full path and LightRAG's basename back to
+  `(chunk_id, document_id, page)` and is written atomically.
+  `chunk_token_size=3000` guarantees no re-chunking.
+- Only publicly readable chunks of `LIGHTRAG_COMPANIES` (default Sanofi) are
+  indexed. Restricted documents must not share a workspace: entity descriptions
+  aggregate text and cannot be RBAC-filtered after extraction. Query results are
+  still re-checked against `can_access_document` before being returned.
+- Cost: about **$0.4–0.9** for 200 chunks with DeepSeek at peak rates
+  (`LIGHTRAG_GLEANING=0`). Indexing is one extraction call per chunk and is
+  bounded by `LIGHTRAG_MAX_CHUNKS=250`.
+- Missing package, missing/corrupt index, embedding-model mismatch or a failed
+  query returns `degraded=true` with a note; the tool never raises and the
+  agents fall back to the normal retrieval tools.
+- The default suite never imports the package. To run the opt-in adapter test
+  against the pinned API with hash embeddings and a fake extraction LLM:
+  `LIGHTRAG_INTEGRATION=1 .venv/bin/python -m pytest tests/test_lightrag_integration.py`.
+
+### Routing the graph into the agent workflow
+
+With `LIGHTRAG_ENABLED=false` (the default) the workflow is unchanged: no node
+is added to the run and no graph code executes. When the flag is on and an
+index exists, the research agent routes **qualitative and ESG questions with no
+financial metric** to a dedicated `graph_research` node:
+
+```
+research -> graph_research -> verify -> report
+```
+
+- `graph_research` calls the typed `lightrag_query` tool, maps every hit back to
+  a stored `(chunk, document, page)`, and merges the passages into the same
+  `EvidenceItem` store used by ordinary retrieval. The call, its latency and a
+  small summary appear in `routing.tool_calls`, and `route_explanation` states
+  whether the graph agent ran.
+- Graph passages become **normal page-level citations**: they are cited in
+  `citations` (even for qualitative answers with no verified figure) and are
+  deduplicated against existing evidence by chunk id and by
+  document/page/excerpt.
+- Every hit is re-checked with `can_access_document` in the node before use, in
+  addition to the adapter and tool filters, so graph output can never widen
+  access.
+- Financial and contradiction questions never take the graph route: they keep
+  the deterministic numeric path. Out-of-scope questions and empty retrieval
+  still go straight to refusal.
+- Degraded, empty or failing graph output is non-fatal. The node appends an
+  explanatory note to `missing_evidence` and the request continues with the
+  standard retrieval evidence.
+- `LIGHTRAG_ENABLED` is the only switch. The focused index (Sanofi only by
+  default) is file-backed under `LIGHTRAG_DIR/LIGHTRAG_WORKSPACE`; storage is
+  **single-writer**, so build the index offline and restart the API instead of
+  indexing while the API serves queries from the same workspace.
+- Cost: about **$0.4–0.9** of DeepSeek tokens for the 250-chunk default subset
+  at peak rates (`LIGHTRAG_GLEANING=0`); queries mostly cost one keyword
+  extraction call plus embedding CPU, and graph retrieval itself does not
+  generate prose.
+
 ## API
 
 | Method | Endpoint | Description |

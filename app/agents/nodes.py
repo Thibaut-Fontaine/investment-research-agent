@@ -7,6 +7,7 @@ from uuid import UUID
 from app.agents.context import ResearchContext
 from app.agents.planner import ResearchPlan, plan_research
 from app.agents.state import ResearchState
+from app.core.security import can_access_document
 from app.db.models import Chunk, Document, DocumentType, TableRecord
 from app.schemas.research import (
     Citation,
@@ -15,6 +16,9 @@ from app.schemas.research import (
     EvidenceItem,
     Fact,
     FactCandidate,
+    GraphContext,
+    GraphSource,
+    LightRAGQueryInput,
     MetricComparison,
     PeriodValue,
     ResearchAnswer,
@@ -28,6 +32,9 @@ from app.schemas.research import (
     VerifyClaimInput,
 )
 from app.tools.financial import (
+    CanonicalValue,
+    are_comparable,
+    canonicalize_value,
     detect_unit,
     extract_numbers,
     metric_label,
@@ -37,6 +44,41 @@ from app.tools.financial import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Intents that benefit from graph retrieval. Financial and contradiction
+# questions keep the deterministic numeric path: a knowledge graph adds
+# qualitative context, not verifiable figures.
+GRAPH_INTENTS = {"qualitative", "esg"}
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+
+
+def select_route(
+    plan: ResearchPlan,
+    *,
+    has_evidence: bool,
+    lightrag_enabled: bool,
+) -> str:
+    """Pick the next agent after research.
+
+    Precedence is deliberate: refusal first, then the financial agent (which is
+    the only path that can verify numbers), then the optional graph layer, and
+    finally the standard verification agent.
+    """
+    if plan.out_of_scope or not has_evidence:
+        return "report"
+    if plan.needs_financial and plan.company and plan.metrics and plan.periods:
+        return "financial"
+    if (
+        lightrag_enabled
+        and plan.intent in GRAPH_INTENTS
+        and plan.company is not None
+    ):
+        return "graph"
+    return "verify"
 
 
 # ---------------------------------------------------------------------------
@@ -137,12 +179,11 @@ def research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     if plan.needs_financial and not plan.metrics:
         missing.append("No financial metric was identified in the question.")
 
-    if plan.out_of_scope or not ctx.evidence:
-        route = "report"
-    elif plan.needs_financial and plan.company and plan.metrics and plan.periods:
-        route = "financial"
-    else:
-        route = "verify"
+    route = select_route(
+        plan,
+        has_evidence=bool(ctx.evidence),
+        lightrag_enabled=ctx.settings.lightrag_enabled,
+    )
 
     agents = list(state.get("agents_run", [])) + ["research"]
     return {
@@ -152,6 +193,121 @@ def research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
         "agents_run": agents,
         "refusal": plan.out_of_scope or not ctx.evidence,
     }
+
+
+# ---------------------------------------------------------------------------
+# Knowledge-graph research agent (optional)
+# ---------------------------------------------------------------------------
+
+
+def graph_research_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
+    """Query the optional LightRAG index and merge page-cited evidence.
+
+    Degraded or empty graph output is never fatal: the node explains itself and
+    the workflow continues to verification with the standard retrieval results.
+    """
+    plan = state["plan"]
+    requested = ctx.request_filters or SearchFilters()
+    doc_types = [DocumentType(t) for t in plan.doc_types if t in {d.value for d in DocumentType}]
+    filters = SearchFilters(
+        company=plan.company,
+        companies=requested.companies,
+        doc_types=doc_types,
+        fiscal_years=requested.fiscal_years,
+        document_ids=requested.document_ids,
+    )
+    payload = LightRAGQueryInput(
+        query=state.get("question") or plan.search_query,
+        limit=max(1, min(ctx.settings.lightrag_top_k, 25)),
+        mode=ctx.settings.lightrag_mode,
+        filters=filters,
+    )
+
+    notes: list[str] = []
+    added = dropped = duplicates = 0
+    result: GraphContext | None = None
+    try:
+        result = ctx.tool.lightrag_query(payload)
+    except Exception as exc:  # noqa: BLE001 - a graph failure must not fail the request
+        logger.warning("lightrag graph node failed", extra={"error": str(exc)[:300]})
+        notes.append(
+            "Knowledge-graph retrieval failed; the answer relies on standard document "
+            "retrieval only."
+        )
+
+    if result is not None:
+        added, dropped, duplicates = _merge_graph_sources(ctx, result.sources)
+        if result.degraded:
+            notes.append(
+                "Knowledge-graph retrieval ran in degraded mode"
+                + (f": {result.note}" if result.note else ".")
+                + " Standard document retrieval was used instead."
+            )
+        elif not result.sources:
+            notes.append(
+                "Knowledge-graph retrieval returned no usable citations; standard document "
+                "retrieval was used instead."
+            )
+        elif added == 0 and duplicates:
+            notes.append(
+                "Knowledge-graph passages were already present in the retrieved evidence; "
+                "no additional citation was added."
+            )
+        if dropped:
+            notes.append(
+                f"{dropped} knowledge-graph passage(s) were withheld because role-based "
+                "access control does not permit them."
+            )
+
+    agents = list(state.get("agents_run", [])) + ["graph"]
+    return {
+        "route": "verify",
+        "agents_run": agents,
+        "missing": _dedupe(list(state.get("missing", [])) + notes),
+    }
+
+
+def _merge_graph_sources(
+    ctx: ResearchContext, sources: list[GraphSource]
+) -> tuple[int, int, int]:
+    """Add graph passages to the shared evidence store.
+
+    Returns ``(added, dropped, duplicates)``. Every source is re-checked here —
+    the adapter and the tool already filter by role, but graph output must never
+    be able to bypass ``can_access_document``.
+    """
+    added = dropped = duplicates = 0
+    for source in sources:
+        if source.chunk_id is None:
+            dropped += 1
+            continue
+        if ctx.has_chunk(source.chunk_id):
+            duplicates += 1
+            continue
+        chunk = ctx.db.get(Chunk, source.chunk_id)
+        if chunk is None:
+            dropped += 1
+            continue
+        document = ctx.db.get(Document, chunk.document_id)
+        if document is None or not can_access_document(
+            ctx.user, list(document.allowed_roles or [])
+        ):
+            dropped += 1
+            continue
+        page_number = source.page_number or chunk.page_number
+        if ctx.has_page_excerpt(document.id, page_number, source.excerpt or chunk.content):
+            duplicates += 1
+            continue
+        evidence = ctx.add_evidence_for_chunk(
+            chunk.id, page_number=page_number, excerpt=source.excerpt or None
+        )
+        if evidence is None:
+            dropped += 1
+            continue
+        if evidence.evidence_id:
+            ctx.graph_evidence_ids.add(evidence.evidence_id)
+        added += 1
+    return added, dropped, duplicates
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +451,9 @@ def _select_primary(
             0 if c.source_kind == "table" else 1,
             -_source_quality(c),
             len(label_tokens),
+            # Final deterministic tie-break: without it the winner depended on
+            # the order the database returned otherwise identical candidates.
+            str(c.chunk_id),
         )
 
     return min(group, key=rank)
@@ -355,12 +514,22 @@ def _stored_text(ctx: ResearchContext, candidate: FactCandidate) -> str | None:
 
 
 def _text_contains_value(text: str, value: float) -> bool:
-    return any(numbers_match(value, number) for number in extract_numbers(text))
+    """Is this exact value present in the stored source text?
+
+    The table citation gate is a verbatim check, so a near value must not pass:
+    the 1% verification tolerance is deliberately not applied here.
+    """
+    return any(numbers_match(value, number, tolerance=0.0) for number in extract_numbers(text))
 
 
 def _candidate_evidence(ctx: ResearchContext, candidate: FactCandidate) -> EvidenceItem | None:
     document = ctx.db.get(Document, candidate.document_id)
     if document is None:
+        return None
+    # Defence in depth: candidates normally arrive from RBAC-filtered tools, but
+    # evidence — and therefore an answer citation — must never be built from a
+    # document the requesting user cannot read.
+    if not can_access_document(ctx.user, document.allowed_roles):
         return None
     chunk = _chunk_for_candidate(ctx, candidate)
     if chunk is None:
@@ -700,7 +869,7 @@ def _build_comparisons(
             continue
         changes: list[Variance] = []
         for previous, current in zip(periods, periods[1:], strict=False):
-            comparable = _comparable_pair(previous, current)
+            comparable = _comparable_pair(previous, current, metric)
             if comparable is None:
                 missing.append(
                     f"Units or currencies for {metric_label(metric)} FY{previous.period} and "
@@ -745,36 +914,25 @@ def _build_comparisons(
     return comparisons
 
 
-_UNIT_SCALE = {"thousand": 0.001, "million": 1.0, "millions": 1.0, "billion": 1000.0, "bn": 1000.0}
+def _comparable_pair(
+    previous: PeriodValue, current: PeriodValue, metric: str | None = None
+) -> tuple[float, float, str | None] | None:
+    """Both period values on one base scale, or ``None`` when incomparable.
 
-
-def _comparable_pair(previous: PeriodValue, current: PeriodValue) -> tuple[float, float, str | None] | None:
+    Canonicalization is shared with contradiction detection
+    (:func:`app.tools.financial.canonicalize_value`), so a unitless figure is
+    read in the metric's default scale (millions for money, tonnes for
+    emissions, a raw count for employees) and every scaled unit is converted to
+    that base. Comparing 41,635 (unitless, millions) with 41.6 billion therefore
+    yields ~0%, not a 99.9% "change".
+    """
     if previous.value is None or current.value is None:
         return None
-    pu = (previous.unit or "").lower()
-    cu = (current.unit or "").lower()
-    if pu == "percent" or cu == "percent":
+    left = canonicalize_value(previous.value, previous.unit, previous.currency, metric)
+    right = canonicalize_value(current.value, current.unit, current.currency, metric)
+    if not are_comparable(left, right):
         return None
-    if previous.currency and current.currency and previous.currency != current.currency:
-        return None
-    if pu in _UNIT_SCALE and cu in _UNIT_SCALE:
-        return (
-            previous.value * _UNIT_SCALE[pu],
-            current.value * _UNIT_SCALE[cu],
-            "million",
-        )
-    if pu == cu:
-        return previous.value, current.value, previous.unit
-    # A merged table row may lose its unit while the other side keeps one.
-    # Assume the raw value shares the known unit rather than discarding the
-    # comparison entirely.
-    if not pu and cu in _UNIT_SCALE:
-        return previous.value, current.value, current.unit
-    if not cu and pu in _UNIT_SCALE:
-        return previous.value, current.value, previous.unit
-    if (pu and cu) or (pu in _UNIT_SCALE or cu in _UNIT_SCALE):
-        return None
-    return previous.value, current.value, previous.unit or current.unit
+    return left.value, right.value, left.unit or right.unit
 
 
 # ---------------------------------------------------------------------------
@@ -865,6 +1023,11 @@ def _normalize_label(label: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+#: A gap this large is more likely a restatement or a different scope than a
+#: rounding artefact, so the description says so. Smaller gaps stay neutral.
+_RESTATEMENT_HINT_THRESHOLD = 0.05
+
+
 def _detect_numeric_contradictions(
     candidates_by_metric: dict[str, list[FactCandidate]],
     ctx: ResearchContext | None = None,
@@ -894,13 +1057,9 @@ def _detect_numeric_contradictions(
                     # (headline table, restated table). Compare every pair
                     # instead of only the first candidate per document.
                     for ca in docs[i]:
-                        a = _canonical_candidate(ca)
-                        if a is None:
-                            continue
+                        a = _canonical_candidate(ca, metric)
                         for cb in docs[j]:
-                            b = _canonical_candidate(cb)
-                            if b is None:
-                                continue
+                            b = _canonical_candidate(cb, metric)
                             rel = _relative_difference(a, b)
                             if rel is not None and (best is None or rel > best[0]):
                                 best = (rel, ca, cb)
@@ -917,7 +1076,11 @@ def _detect_numeric_contradictions(
                         f"Sources report different values for '{label}' in FY{period}: "
                         f"{ca.value:g} ({ca.document_title}, p.{ca.page_number}) vs "
                         f"{cb.value:g} ({cb.document_title}, p.{cb.page_number})."
-                        + (" Possible restatement or unit difference." if rel > 1 else "")
+                        + (
+                            " Possible restatement or scope difference."
+                            if rel > _RESTATEMENT_HINT_THRESHOLD
+                            else ""
+                        )
                     ),
                     source_a=SourceRef(
                         document_id=ca.document_id,
@@ -945,56 +1108,36 @@ def _detect_numeric_contradictions(
     return output
 
 
-def _canonical_candidate(candidate: FactCandidate) -> tuple[float, str, str | None] | None:
-    unit = (candidate.unit or "").lower()
-    if unit == "percent":
-        return candidate.value, "percent", candidate.currency
-    if unit in _UNIT_SCALE:
-        return candidate.value * _UNIT_SCALE[unit], "million", candidate.currency
-    return candidate.value, unit or "raw", candidate.currency
+def _canonical_candidate(candidate: FactCandidate, metric: str | None) -> CanonicalValue:
+    """Express a candidate on the common base used for comparison.
+
+    Every candidate is normalized: money in millions (a unitless currency
+    figure is read at face value), emissions in tonnes of CO2 equivalent,
+    employees as a raw count, percentages unchanged. Compatibility (percent vs
+    absolute, mismatched currencies) is decided by
+    :func:`app.tools.financial.are_comparable`, never here, so this function
+    always returns a value.
+    """
+    return canonicalize_value(candidate.value, candidate.unit, candidate.currency, metric)
 
 
-# Raw (unitless) values can be in units, thousands or millions. Try the
-# multipliers that map a raw value onto a scaled counterpart and keep the one
-# that makes the two figures closest.
-_RAW_SCALES = (1.0, 1000.0, 0.001)
-
-
-def _relative_difference(
-    a: tuple[float, str, str | None], b: tuple[float, str, str | None]
-) -> float | None:
+def _relative_difference(a: CanonicalValue, b: CanonicalValue) -> float | None:
     """Relative difference between two canonical values, or None when the pair
     is not a genuine contradiction.
 
-    A merged table row often loses its unit. When only one side carries a known
-    scale, rescale the raw value instead of assuming it shares that unit; only
-    a difference beyond 1% (+ a rounding floor) is a genuine contradiction.
+    Both sides reach this function already normalized to a common scale by
+    :func:`_canonical_candidate`. Only genuinely incompatible dimensions (a
+    percentage against an absolute amount, mismatched currencies, different
+    unknown units) skip the comparison; a difference beyond 1% (+ a rounding
+    floor) is a contradiction.
     """
-    va, unit_a, cur_a = a
-    vb, unit_b, cur_b = b
-    if cur_a and cur_b and cur_a != cur_b:
+    if not are_comparable(a, b):
         return None
-    if unit_a == unit_b:
-        diff = abs(va - vb)
-        if diff <= max(0.5, 0.01 * max(abs(va), abs(vb))):
-            return None
-        return diff / max(abs(va), abs(vb), 1e-9)
-    if "percent" in {unit_a, unit_b}:
+    diff = abs(a.value - b.value)
+    if diff <= max(0.5, 0.01 * max(abs(a.value), abs(b.value))):
         return None
-    if unit_a == "raw" and unit_b == "million":
-        raw, known = va, vb
-    elif unit_b == "raw" and unit_a == "million":
-        raw, known = vb, va
-    else:
-        # Unknown units cannot be rescaled; never guess a comparison.
-        return None
-    diff, adjusted = min(
-        ((abs(raw * factor - known), raw * factor) for factor in _RAW_SCALES),
-        key=lambda pair: pair[0],
-    )
-    if diff <= max(0.5, 0.01 * max(abs(adjusted), abs(known))):
-        return None
-    return diff / max(abs(adjusted), abs(known), 1e-9)
+    return diff / max(abs(a.value), abs(b.value), 1e-9)
+
 
 
 LLM_CONTRADICTION_SYSTEM = """You compare passages from corporate reports for a research analyst.
@@ -1093,6 +1236,11 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
         refusal = True
 
     headline, summary = _deterministic_summary(plan, verified, comparisons, contradictions, missing, refusal)
+    if ctx.graph_evidence_ids and not refusal:
+        summary = (
+            f"{summary} {len(ctx.graph_evidence_ids)} cited passage(s) were retrieved from the "
+            "knowledge-graph index."
+        ).strip()
     interpretations: list[str] = []
     llm_claims: list[Fact] = []
 
@@ -1132,6 +1280,9 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     ]
     used_ids = {eid for fact in all_facts for eid in fact.evidence_ids}
     used_ids.update(f"E{m}" for m in re.findall(r"\[E(\d+)\]", f"{headline} {summary}"))
+    # Graph passages are ordinary evidence items: cite them so a qualitative
+    # answer keeps page-level provenance even without a verified numeric fact.
+    used_ids.update(ctx.graph_evidence_ids)
     for comparison in comparisons:
         for period in comparison.periods:
             used_ids.update(period.evidence_ids)
@@ -1144,6 +1295,8 @@ def report_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]:
     route_explanation = (
         f"intent={plan.intent}; route={state.get('route', 'direct')}; "
         f"financial_agent={'financial' in state.get('agents_run', [])}; "
+        f"graph_agent={'graph' in state.get('agents_run', [])}; "
+        f"graph_evidence={len(ctx.graph_evidence_ids)}; "
         f"evidence_passages={len(ctx.evidence)}"
     )
     answer = ResearchAnswer(
@@ -1397,6 +1550,10 @@ def _citation(evidence: EvidenceItem) -> Citation:
     )
 
 
+def _contradiction_penalty(contradictions: list[Contradiction]) -> float:
+    return min(0.2, 0.05 * len(contradictions))
+
+
 def _confidence(
     verified_facts: list[Fact],
     contradictions: list[Contradiction],
@@ -1408,12 +1565,12 @@ def _confidence(
     score = 0.7
     if not verified_facts:
         # Retrieval alone is not verification: without a fact checked against
-        # its cited page the answer must not claim confidence.
-        return 0.2
+        # its cited page the answer must not claim confidence. Contradictions
+        # still lower it, exactly as they do for verified answers.
+        return round(max(0.1, 0.2 - _contradiction_penalty(contradictions)), 2)
     good = sum(1 for f in verified_facts if f.status in {"verified", "calculation"})
     score = 0.55 + 0.35 * (good / len(verified_facts))
-    if contradictions:
-        score -= min(0.2, 0.05 * len(contradictions))
+    score -= _contradiction_penalty(contradictions)
     return round(max(0.1, min(0.95, score)), 2)
 
 

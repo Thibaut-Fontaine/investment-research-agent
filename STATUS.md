@@ -1,7 +1,8 @@
 # Build status — Investment Research Agent MVP
 
 Updated: 2026-12-11
-Branch: `feat/mvp` (worktree `../investment_agent-wt`)
+Branch: `main` (LightRAG graph retrieval and unit normalization merged from
+`fix/unit-normalization`)
 
 ## Wave plan
 
@@ -15,6 +16,8 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 | 5 | Evaluation dataset + runner | runner done, dataset in progress |
 | 6 | React UI | done (builds) |
 | 7 | Real CAC40 corpus, demo scenarios, review, merge | corpus downloading/ingesting |
+| 8 | Optional LightRAG adapter, source map, index CLI, `lightrag_query` tool | done on `feat/lightrag` |
+| 9 | LightRAG graph routing + cited graph evidence in the LangGraph run | done on `feat/lightrag-graph` |
 
 ## Decisions
 
@@ -39,7 +42,8 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
 
 ## Notes
 
-- 60 unit/integration tests pass (hash embeddings, no LLM key).
+- 241 unit/integration tests pass (hash embeddings, no LLM key; 1 opt-in
+  LightRAG integration test skipped).
 - Frontend production build passes.
 - Full corpus ingestion is running; evaluation dataset and final metrics
   follow.
@@ -49,4 +53,10 @@ Branch: `feat/mvp` (worktree `../investment_agent-wt`)
   to their own cited evidence (stored table/page text), headline and narrative
   claims require citations, contradiction units/footnotes normalized, RBAC and
   company-filter scope checked, and confidence drops when no facts verify.
-  110 tests pass (85 test functions, some parametrized); ruff clean.
+- fix/evidence-grounding (2026-12-11): table citations quote stored table/page text; headline and narrative citations validated.
+- feat/lightrag (2026-12-11): optional graph layer added, disabled by default. `lightrag-hku==1.5.7` installed (tenacity 9.2.1→9.1.4, within pin). Real adapter executed once with hash embeddings and a fake extraction LLM (no API cost): insert→`aquery_data`→source-map→page mapping verified.
+- feat/lightrag-graph (2026-12-11): qualitative/ESG questions now route through a `graph_research` node when `LIGHTRAG_ENABLED=true`; graph passages are merged into the evidence store as page-level citations, deduplicated, RBAC re-checked and non-fatal when degraded. Financial/contradiction routing unchanged. Period-variance unit normalization fixed (41,635 vs 41.6 billion).
+- 2026-12-13: LightRAG graph retrieval and unit normalization merged to `main`
+  (`fix/unit-normalization`). 241 tests pass (hash embeddings, no LLM key; 1
+  opt-in LightRAG integration test skipped); ruff clean. Evaluation metrics
+  pending.

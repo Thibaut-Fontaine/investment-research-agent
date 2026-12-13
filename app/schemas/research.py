@@ -2,9 +2,72 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.db.models import DocumentType
+
+
+class GraphSource(BaseModel):
+    """Page-cited provenance for one knowledge-graph retrieval hit."""
+
+    chunk_id: UUID | None = None
+    document_id: UUID
+    page_number: int | None = None
+    document_title: str
+    company: str
+    fiscal_year: int
+    doc_type: DocumentType
+    excerpt: str = ""
+    file_path: str | None = None
+
+
+class GraphEntity(BaseModel):
+    name: str
+    entity_type: str = "UNKNOWN"
+    description: str = ""
+    source_paths: list[str] = Field(default_factory=list)
+
+
+class GraphRelation(BaseModel):
+    source: str
+    target: str
+    description: str = ""
+    source_paths: list[str] = Field(default_factory=list)
+
+
+class GraphQueryResult(BaseModel):
+    """Raw adapter result, before it is projected onto the tool surface."""
+
+    query: str
+    mode: str
+    context: str = ""
+    entities: list[GraphEntity] = Field(default_factory=list)
+    relations: list[GraphRelation] = Field(default_factory=list)
+    sources: list[GraphSource] = Field(default_factory=list)
+    unmapped_paths: list[str] = Field(default_factory=list)
+    dropped_source_count: int = 0
+    degraded: bool = False
+    note: str | None = None
+    duration_ms: float = 0.0
+
+
+class GraphContextItem(BaseModel):
+    kind: Literal["entity", "relation", "passage"]
+    label: str
+    text: str = ""
+
+
+class GraphContext(BaseModel):
+    """Tool output: graph items plus page-cited sources."""
+
+    query: str
+    mode: str = "off"
+    context: str = ""
+    items: list[GraphContextItem] = Field(default_factory=list)
+    sources: list[GraphSource] = Field(default_factory=list)
+    degraded: bool = False
+    note: str | None = None
+    duration_ms: float = 0.0
 
 
 class SearchFilters(BaseModel):
@@ -13,6 +76,13 @@ class SearchFilters(BaseModel):
     doc_types: list[DocumentType] = Field(default_factory=list)
     fiscal_years: list[int] = Field(default_factory=list)
     document_ids: list[UUID] = Field(default_factory=list)
+
+
+class LightRAGQueryInput(BaseModel):
+    query: str = Field(min_length=2, max_length=1000)
+    limit: int = Field(default=5, ge=1, le=25)
+    mode: Literal["local", "global", "hybrid", "naive", "mix"] = "hybrid"
+    filters: SearchFilters = Field(default_factory=SearchFilters)
 
 
 class EvidenceItem(BaseModel):
@@ -92,6 +162,14 @@ class FactCandidate(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     table_caption: str | None = None
     verified: bool = False
+
+    @field_validator("unit")
+    @classmethod
+    def _canonical_unit(cls, value: str | None) -> str | None:
+        """Normalize spelling at construction so every comparison sees one token."""
+        from app.tools.financial import normalize_unit
+
+        return normalize_unit(value)
 
 
 class ComparePeriodsOutput(BaseModel):
