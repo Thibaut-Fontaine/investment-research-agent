@@ -732,7 +732,9 @@ def _mixed_perimeter_note(
     if len({candidate.document_id for candidate in selected.values()}) < 2:
         # One document states every value on one basis.
         return None
-    restatements: list[tuple[int, FactCandidate, FactCandidate, CanonicalValue, CanonicalValue]] = []
+    restatements: list[
+        tuple[int, FactCandidate, FactCandidate, CanonicalValue, CanonicalValue]
+    ] = []
     for period, chosen in selected.items():
         if chosen.document_fiscal_year != period:
             # Already a comparative value from a later document.
