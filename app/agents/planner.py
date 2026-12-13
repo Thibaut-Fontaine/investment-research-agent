@@ -260,7 +260,11 @@ def plan_research(
                 for d in (data.get("doc_types") or [])
                 if d in {"annual_report", "esg_report", "presentation"}
             ],
-            needs_financial=bool(data.get("needs_financial", fallback.needs_financial)),
+            needs_financial=bool(
+                metrics
+                and periods
+                and intent in {"financial_comparison", "esg", "contradiction"}
+            ),
             needs_tables=bool(data.get("needs_tables", fallback.needs_tables)),
             needs_verification=True,
             out_of_scope=bool(data.get("out_of_scope", company is None)),
@@ -276,8 +280,14 @@ def plan_research(
             plan.search_query = fallback.search_query
         if plan.out_of_scope and company:
             plan.out_of_scope = False
-        if plan.intent in {"financial_comparison", "esg", "contradiction"} and plan.metrics and plan.periods:
-            plan.needs_financial = True
+        # The financial requirement is a function of intent and extracted
+        # entities, never of a free-standing LLM flag: a qualitative question
+        # with no metric/period must not enter the financial refusal path.
+        plan.needs_financial = bool(
+            plan.metrics
+            and plan.periods
+            and plan.intent in {"financial_comparison", "esg", "contradiction"}
+        )
         return plan, True
     except Exception as exc:
         logger.warning("planner llm failed; using heuristics", extra={"error": str(exc)[:300]})
