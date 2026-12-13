@@ -376,3 +376,164 @@ def test_llm_raises_on_truncated_empty_completion(tmp_path):
     message = str(excinfo.value)
     assert "empty completion" in message
     assert "finish_reason=length" in message
+
+
+class _FakeFuture:
+    def __init__(self, outcome):  # noqa: ANN001
+        self.outcome = outcome
+        self.cancelled = False
+
+    def result(self, timeout=None):  # noqa: ANN001, ANN201
+        if self.cancelled or isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+    def cancel(self):
+        self.cancelled = True
+        return True
+
+
+def test_engine_run_cancels_the_future_on_timeout(tmp_path, monkeypatch):
+    """A timed-out query must not leave a pending coroutine on the loop."""
+    from app.lightrag import service as service_module
+
+    future = _FakeFuture(TimeoutError("query timed out"))
+    monkeypatch.setattr(
+        service_module.asyncio,
+        "run_coroutine_threadsafe",
+        lambda coro, loop: future,
+    )
+    engine = service_module.RagEngine(_settings(tmp_path))
+    engine._loop = object()  # type: ignore[assignment]
+
+    with pytest.raises(TimeoutError):
+        engine.run(object(), timeout=1)
+
+    assert future.cancelled is True
+
+
+def test_query_timeout_degrades_with_a_clear_note(tmp_path, monkeypatch):
+    document = _document()
+    chunk = _chunk(document)
+    _populate(tmp_path, (document, chunk))
+    settings = _settings(tmp_path)
+    settings.lightrag_query_timeout = 1.0
+
+    class TimeoutEngine:
+        rag = SimpleNamespace(aquery_data=lambda *_a, **_k: object())
+
+        def run(self, coro, *, timeout=None):  # noqa: ANN001
+            raise TimeoutError(f"LightRAG query timed out (timeout={timeout})")
+
+        def close(self):  # noqa: ANN201
+            pass
+
+    monkeypatch.setattr(
+        "app.lightrag.service.get_engine", lambda _settings: TimeoutEngine()
+    )
+    service = LightRAGService(
+        settings=settings,
+        db=_FakeDB([document]),
+        user=_user(UserRole.ESG_ANALYST),
+    )
+    try:
+        result = service.query("Sanofi climate targets", limit=5, mode="hybrid")
+    finally:
+        service.close()
+
+    assert result.degraded is True
+    assert "timed out" in (result.note or "").lower() or "timeout" in (
+        result.note or ""
+    ).lower()
+    assert result.sources == []
+
+
+def test_query_without_mapped_evidence_degrades(tmp_path, monkeypatch):
+    """A graph answer with no page-cited chunk must not look trustworthy."""
+    document = _document()
+    chunk = _chunk(document)
+    _populate(tmp_path, (document, chunk))
+    settings = _settings(tmp_path)
+    payload = _query_data("sanofi/2024/esg_report/missing_p099_c00.txt")
+
+    class UnmappedEngine:
+        rag = SimpleNamespace(aquery_data=lambda *_a, **_k: object())
+
+        def run(self, coro, *, timeout=None):  # noqa: ANN001
+            return payload
+
+        def close(self):  # noqa: ANN201
+            pass
+
+    monkeypatch.setattr(
+        "app.lightrag.service.get_engine", lambda _settings: UnmappedEngine()
+    )
+    service = LightRAGService(
+        settings=settings,
+        db=_FakeDB([document]),
+        user=_user(UserRole.ESG_ANALYST),
+    )
+    try:
+        result = service.query("Sanofi water withdrawal", limit=5, mode="hybrid")
+    finally:
+        service.close()
+
+    assert result.degraded is True
+    assert result.sources == []
+    assert "evidence" in (result.note or "").lower()
+
+
+def test_service_close_is_idempotent_with_an_initialized_engine(tmp_path):
+    class CountingEngine:
+        def __init__(self):  # noqa: ANN204
+            self.closed = 0
+
+        def close(self):  # noqa: ANN201
+            self.closed += 1
+
+    engine = CountingEngine()
+    service = LightRAGService(settings=_settings(tmp_path))
+    service._engine = engine  # type: ignore[assignment]
+
+    service.close()
+    service.close()
+
+    assert engine.closed == 1
+    assert service._engine is None
+
+
+def test_service_close_detaches_an_engine_that_fails_to_close(tmp_path):
+    class ExplodingEngine:
+        def __init__(self):  # noqa: ANN204
+            self.calls = 0
+
+        def close(self):  # noqa: ANN201
+            self.calls += 1
+            raise RuntimeError("storage flush failed")
+
+    engine = ExplodingEngine()
+    service = LightRAGService(settings=_settings(tmp_path))
+    service._engine = engine  # type: ignore[assignment]
+
+    with pytest.raises(RuntimeError):
+        service.close()
+    # The adapter must still be detached, so a retry is a clean no-op.
+    service.close()
+
+    assert engine.calls == 1
+    assert service._engine is None
+
+
+def test_close_cancels_pending_engine_workers():
+    """LightRAG worker tasks must be cancelled on the loop that owns them."""
+    import asyncio
+
+    from app.lightrag import service as service_module
+
+    async def scenario():
+        worker = asyncio.create_task(asyncio.sleep(60))
+        await asyncio.sleep(0)
+        await service_module.RagEngine._cancel_pending_tasks()
+        assert worker.cancelled()
+
+    asyncio.run(scenario())
