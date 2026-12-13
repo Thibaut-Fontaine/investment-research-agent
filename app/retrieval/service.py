@@ -1,5 +1,7 @@
 import logging
+import re
 import time
+import unicodedata
 from collections import defaultdict
 from uuid import UUID
 
@@ -19,6 +21,53 @@ from app.schemas.research import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Below this many AND-matched rows the lexical branch falls back to OR.
+#: A question like "net sales in FY2024" has an ``fy2024`` lexeme the corpus
+#: never contains, so the strict conjunction returns nothing even though every
+#: significant term is present on the page.
+LEXICAL_MIN_ROWS = 5
+
+#: Words that carry no retrieval signal in a natural-language question.
+_QUERY_STOPWORDS = frozenset(
+    """
+    a about above after again against all also am an and any approximately are as at be
+    because been before being below between both but by can compare could did do does
+    doing down during each few for from further give had has have having he her here hers
+    herself him himself his how i if in into is it its itself just many me more most much
+    my myself no nor not now of off on once only or other our ours ourselves out over own
+    please same she should show so some such tell than that the their theirs them
+    themselves then there these they this those through to too under until up very was we
+    were what when where which while who whom why will with would you your yours yourself
+    yourselves
+    """.split()
+)
+
+#: Fiscal-year spellings ("FY2022", "F.Y. 2022", "fiscal year 2022") that must
+#: reach the tokenizer as a plain four-digit year.
+_FISCAL_YEAR_RE = re.compile(
+    r"\b(?:fiscal\s+year|fiscal|fy|f\.y\.?)\s*[-–]?\s*((?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_query_terms(query: str) -> list[str]:
+    """Significant, canonical query terms for lexical retrieval.
+
+    Normalizes fiscal-year spellings to their year, drops interrogatives and
+    stopwords, and keeps the first occurrence order so the tsquery is
+    deterministic.
+    """
+    text = unicodedata.normalize("NFKD", str(query or "")).encode("ascii", "ignore").decode()
+    text = _FISCAL_YEAR_RE.sub(r" \1 ", text)
+    terms: list[str] = []
+    for token in re.split(r"[^0-9A-Za-z]+", text.lower()):
+        if not token or len(token) < 2 or token in _QUERY_STOPWORDS:
+            continue
+        if token not in terms:
+            terms.append(token)
+    return terms
+
 
 
 def _apply_filters(stmt: Select, filters: SearchFilters) -> Select:
@@ -54,6 +103,28 @@ def _lexical_stmt(user: User, query: str, filters: SearchFilters) -> Select:
     )
     # Rank fusion needs a deterministic best-first order; without it .limit()
     # returns heap order and RRF ranks are arbitrary.
+    return _apply_filters(stmt, filters).order_by(rank.desc(), Chunk.id)
+
+
+def _lexical_or_stmt(user: User, query: str, filters: SearchFilters) -> Select | None:
+    """Disjunctive lexical query over the normalized significant terms.
+
+    ``None`` when the query has no significant term left. This is the fallback
+    branch of :func:`hybrid_search`: a page that mentions only a subset of the
+    question's words is still retrievable, and ts_rank_cd ranks the pages that
+    cover more of them first.
+    """
+    terms = normalize_query_terms(query)
+    if not terms:
+        return None
+    # Terms are alphanumeric only, so joining them cannot inject tsquery syntax.
+    tsquery = func.to_tsquery("english", " | ".join(terms))
+    rank = func.ts_rank_cd(func.to_tsvector("english", Chunk.content), tsquery)
+    stmt = (
+        _base_stmt(user)
+        .add_columns(rank.label("lexical_rank"))
+        .where(func.to_tsvector("english", Chunk.content).op("@@")(tsquery))
+    )
     return _apply_filters(stmt, filters).order_by(rank.desc(), Chunk.id)
 
 
@@ -98,13 +169,30 @@ def hybrid_search(
         filters = filters.model_copy(update={"document_ids": list(visible)})
 
     candidate_limit = candidates or cfg.retrieval_candidates
-    query_vector = get_embedder(cfg).embed_query(query)
+    terms = normalize_query_terms(query)
+    # A fiscal-year token ("FY2024") is unfamiliar to the embedding model too;
+    # embed the normalized question so both branches see the same intent.
+    query_vector = get_embedder(cfg).embed_query(" ".join(terms) or query)
     dense_rows = db.execute(_dense_stmt(user, query_vector, filters).limit(candidate_limit)).all()
     # The dense ORDER BY carries the distance only (HNSW needs one key), so
     # exact ties come back in arbitrary order. Break them here, before RRF
     # ranks are assigned, to keep the fused result reproducible.
     dense_rows = sorted(dense_rows, key=lambda row: (row[2], row[0].id))
-    lexical_rows = db.execute(_lexical_stmt(user, query, filters).limit(candidate_limit)).all()
+    lexical_rows = db.execute(
+        _lexical_stmt(user, query, filters).limit(candidate_limit)
+    ).all()
+    if len(lexical_rows) < min(candidate_limit, LEXICAL_MIN_ROWS):
+        # Strict conjunction found (almost) nothing: widen to any significant
+        # term, keeping the AND matches ahead of the OR-only rows.
+        or_stmt = _lexical_or_stmt(user, query, filters)
+        if or_stmt is not None:
+            seen = {row[0].id for row in lexical_rows}
+            for row in db.execute(or_stmt.limit(candidate_limit)).all():
+                if row[0].id in seen:
+                    continue
+                lexical_rows.append(row)
+                seen.add(row[0].id)
+            lexical_rows = lexical_rows[:candidate_limit]
 
     scores: dict[UUID, float] = defaultdict(float)
     chunk_map: dict[UUID, tuple[Chunk, Document]] = {}
