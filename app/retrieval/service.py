@@ -29,8 +29,7 @@ logger = logging.getLogger(__name__)
 LEXICAL_MIN_ROWS = 5
 
 #: Words that carry no retrieval signal in a natural-language question.
-_QUERY_STOPWORDS = frozenset(
-    """
+_QUERY_STOPWORD_TEXT = """
     a about above after again against all also am an and any approximately are as at be
     because been before being below between both but by can compare could did do does
     doing down during each few for from further give had has have having he her here hers
@@ -40,8 +39,8 @@ _QUERY_STOPWORDS = frozenset(
     themselves then there these they this those through to too under until up very was we
     were what when where which while who whom why will with would you your yours yourself
     yourselves
-    """.split()
-)
+    """
+_QUERY_STOPWORDS = frozenset(_QUERY_STOPWORD_TEXT.split())
 
 #: Fiscal-year spellings ("FY2022", "F.Y. 2022", "fiscal year 2022") that must
 #: reach the tokenizer as a plain four-digit year.
