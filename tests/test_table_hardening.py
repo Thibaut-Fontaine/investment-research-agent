@@ -160,9 +160,10 @@ def _table_candidate(
     document_id: UUID,
     label: str = "Net sales",
     scope: str | None = None,
+    period: int | None = None,
 ) -> FactCandidate:
     return FactCandidate(
-        period=2022 if fiscal_year <= 2022 else fiscal_year,
+        period=period if period is not None else min(fiscal_year, 2024),
         value=value,
         unit="million",
         currency="EUR",
@@ -228,14 +229,14 @@ def _fin01_candidates() -> list[FactCandidate]:
     """As-reported series (documents FY2022-FY2024) plus 2024 comparatives."""
     return [
         _table_candidate(
-            42997, fiscal_year=2022, document_id=DOC_2022, label="Revenue"
+            42997, fiscal_year=2022, document_id=DOC_2022, label="Revenue", period=2022
         ),
         _table_candidate(
-            43070, fiscal_year=2023, document_id=DOC_2023, label="Total net sales"
+            43070, fiscal_year=2023, document_id=DOC_2023, label="Total net sales", period=2023
         ),
-        _table_candidate(37651, fiscal_year=2024, document_id=DOC_2024),
-        _table_candidate(37817, fiscal_year=2024, document_id=DOC_2024),
-        _table_candidate(41081, fiscal_year=2024, document_id=DOC_2024),
+        _table_candidate(37651, fiscal_year=2024, document_id=DOC_2024, period=2022),
+        _table_candidate(37817, fiscal_year=2024, document_id=DOC_2024, period=2023),
+        _table_candidate(41081, fiscal_year=2024, document_id=DOC_2024, period=2024),
     ]
 
 
@@ -251,7 +252,9 @@ def test_mixed_perimeter_series_warns_that_it_is_not_like_for_like():
         2023: 43070,
         2024: 41081,
     }
-    note = _mixed_perimeter_note(selected, candidates, [2022, 2023, 2024], "revenue")
+    note = _mixed_perimeter_note(
+        selected, candidates, [2022, 2023, 2024], "revenue", "Sanofi"
+    )
     assert note is not None
     lowered = note.lower()
     assert "as-reported" in lowered
@@ -283,7 +286,9 @@ def test_perimeter_warning_reaches_the_answer_gaps():
     selected = _select_series(
         candidates, [2022, 2023, 2024], "Compare Sanofi's net sales", "revenue"
     )
-    note = _mixed_perimeter_note(selected, candidates, [2022, 2023, 2024], "revenue")
+    note = _mixed_perimeter_note(
+        selected, candidates, [2022, 2023, 2024], "revenue", "Sanofi"
+    )
     assert note is not None
     # The note lands in ``missing`` and is rendered as an evidence gap.
     from app.agents.nodes import _deterministic_summary
