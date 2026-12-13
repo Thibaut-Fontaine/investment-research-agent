@@ -190,7 +190,7 @@ def test_and_query_misses_but_or_query_finds_fiscal_year_page(
 @pytest.mark.integration
 def test_or_fallback_prefers_full_term_coverage(db_session, users):
     """A page covering every term beats one that merely repeats a few terms."""
-    from app.retrieval.service import _lexical_or_rows
+    from app.retrieval.service import _lexical_rows
 
     user = users[UserRole.EQUITY_ANALYST]
     # The title carries no year, so only the chunk body can supply "2024".
@@ -211,7 +211,7 @@ def test_or_fallback_prefers_full_term_coverage(db_session, users):
     )
     db_session.commit()
 
-    rows = _lexical_or_rows(
+    rows = _lexical_rows(
         db_session, user, "Sanofi net sales in FY2024", SearchFilters(company="Sanofi"), 10
     )
     assert rows

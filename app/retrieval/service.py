@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 #: significant term is present on the page.
 LEXICAL_MIN_ROWS = 5
 
+#: Lexical cost bound: each significant term adds a ``to_tsquery``/``to_tsvector``
+#: pair to the coverage pass, so only the first ten are scored.
+MAX_LEXICAL_TERMS = 10
+
 #: Words that carry no retrieval signal in a natural-language question.
 _QUERY_STOPWORD_TEXT = """
     a about above after again against all also am an and any approximately are as at be
@@ -67,6 +71,11 @@ def normalize_query_terms(query: str) -> list[str]:
         if token not in terms:
             terms.append(token)
     return terms
+
+
+def _lexical_terms(query: str) -> list[str]:
+    """Significant terms for the lexical branch, capped for query cost."""
+    return normalize_query_terms(query)[:MAX_LEXICAL_TERMS]
 
 
 
@@ -135,26 +144,20 @@ def _lexical_or_rows(
     filters: SearchFilters,
     candidate_limit: int,
 ) -> list:
-    """OR-fallback rows, ranked by term coverage then cover density.
+    """Unranked OR-fallback candidate rows.
 
     ``ts_rank_cd`` alone rewards repetition: a table page that says "net sales"
-    a dozen times outranks the narrative page that says it once with the year.
-    Pages that cover more of the question's significant terms rank first, and
-    cover density only breaks ties, so a full-coverage page is never buried
-    under a repetitive partial match.
+    a dozen times would outrank the narrative page that says it once with the
+    year. The caller ranks the merged candidate set by term coverage, so the
+    pool fetched here is only bounded, never re-scored (coverage is computed
+    once, not once per branch).
     """
-    terms = normalize_query_terms(query)
-    if not terms:
+    if not _lexical_terms(query):
         return []
     stmt = _lexical_or_stmt(user, query, filters)
     if stmt is None:
         return []
-    rows = db.execute(stmt.limit(candidate_limit * 4)).all()
-    if not rows:
-        return []
-    coverage = _coverage(db, [row[0].id for row in rows], terms)
-    rows.sort(key=lambda row: (-coverage.get(row[0].id, 0), -row[2], str(row[0].id)))
-    return rows[:candidate_limit]
+    return db.execute(stmt.limit(candidate_limit * 4)).all()
 
 
 def _lexical_rows(
@@ -172,10 +175,10 @@ def _lexical_rows(
     query. Merging both and ranking by term coverage keeps the best page.
     """
     and_rows = db.execute(_lexical_stmt(user, query, filters).limit(candidate_limit)).all()
-    terms = normalize_query_terms(query)
+    terms = _lexical_terms(query)
     if not terms:
         return and_rows
-    or_rows = _lexical_or_rows(db, user, query, filters, candidate_limit * 4)
+    or_rows = _lexical_or_rows(db, user, query, filters, candidate_limit)
     merged: dict = {}
     for row in [*and_rows, *or_rows]:
         merged.setdefault(row[0].id, row)
@@ -194,7 +197,7 @@ def _lexical_or_stmt(user: User, query: str, filters: SearchFilters) -> Select |
     question's words is still retrievable, and ts_rank_cd ranks the pages that
     cover more of them first.
     """
-    terms = normalize_query_terms(query)
+    terms = _lexical_terms(query)
     if not terms:
         return None
     # Terms are alphanumeric only, so joining them cannot inject tsquery syntax.
@@ -284,7 +287,9 @@ def hybrid_search(
         chunk_map[chunk.id] = (chunk, document)
         scores[chunk.id] += weight(document) / (cfg.rrf_k + rank + 1)
 
-    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]
+    ordered = sorted(
+        scores.items(), key=lambda item: (-item[1], str(item[0]))
+    )[:limit]
     results: list[EvidenceItem] = []
     for chunk_id, score in ordered:
         chunk, document = chunk_map[chunk_id]
