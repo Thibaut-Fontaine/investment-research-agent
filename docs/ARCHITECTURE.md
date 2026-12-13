@@ -222,9 +222,17 @@ deliberately small:
 python scripts/index_lightrag.py --company Sanofi --limit 50
 ```
 
+The bounded selector also accepts `--doc-type`, `--keyword`/`--keywords` and
+repeatable `--page-range START-END` filters. Multiple page ranges split the
+chunk budget round-robin, so one small index can cover several report sections
+while remaining deterministic and public-only.
+
 - Only publicly readable chunks of `LIGHTRAG_COMPANIES` (default Sanofi) are
   selected, capped by `LIGHTRAG_MAX_CHUNKS=250`. The demo indexes a focused
-  Sanofi subset, not the full ~65k stored chunks.
+  Sanofi subset, not the full ~65k stored chunks. The validated
+  `sanofi_esg_2024` workspace contains 28 FY2024 ESG chunks (pages 28–30
+  climate/emissions/energy, 44–45 water, 48–49 biodiversity); its two demo
+  queries returned eight verified page citations each without degraded mode.
 - `LIGHTRAG_DIR` and `LIGHTRAG_WORKSPACE` place a `JsonKVStorage`,
   `NanoVectorDBStorage` and `NetworkXStorage` workspace plus an atomically
   written `source_map.json`. Generated index data is gitignored and never

@@ -211,6 +211,23 @@ cp .env.example .env          # set LLM_API_KEY, LIGHTRAG_ENABLED=true
 .venv/bin/python scripts/index_lightrag.py --reindex   # rebuild from scratch
 ```
 
+Target a specific report and section without broad re-indexing:
+
+```bash
+# 28 public Sanofi FY2024 ESG chunks: climate/energy pages, water pages,
+# then biodiversity pages. The budget is split round-robin across ranges.
+LIGHTRAG_WORKSPACE=sanofi_esg_2024 LIGHTRAG_MAX_ASYNC=1 \
+  .venv/bin/python scripts/index_lightrag.py --dry-run \
+  --company Sanofi --doc-type esg_report \
+  --keyword climate --keyword emissions --keyword energy \
+  --keyword water --keyword biodiversity \
+  --page-range 28-31 --page-range 44-47 --page-range 48-51 --limit 28
+```
+
+`--doc-type` is repeatable; `--keyword` (alias `--keywords`) accepts repeated
+or comma-separated terms; `--page-range START-END` is repeatable and only
+selects inclusive pages. Selection remains deterministic and public-only.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `LIGHTRAG_ENABLED` | `false` | Master switch; off means no node, no import, no graph code |
@@ -226,6 +243,15 @@ How it works and what it costs:
   `LIGHTRAG_COMPANIES` are indexed, capped by `LIGHTRAG_MAX_CHUNKS`; the demo
   build uses a few dozen Sanofi pages rather than the whole 15.8k-page corpus.
   `--include-restricted` exists but must not be used in a shared workspace.
+- **Validated Sanofi ESG demo.** `LIGHTRAG_WORKSPACE=sanofi_esg_2024` with the
+  command above indexed 28 public FY2024 ESG chunks from pages 28–30 (climate
+  targets, emissions, energy), 44–45 (water/wastewater) and 48–49
+  (biodiversity). At `LIGHTRAG_MAX_ASYNC=1` it took ~10 minutes and an
+  estimated **$0.05** (dry-run: 28 calls, 70k input tokens, 25.2k output
+  tokens). Hybrid queries for climate targets and water/biodiversity returned
+  eight page-cited sources each in ~3–4 s, every citation resolved to a real
+  `chunk_id`/page, RBAC filtering kept only public documents and neither query
+  entered degraded mode.
 - **File-backed storage.** `JsonKVStorage`, `NanoVectorDBStorage` and
   `NetworkXStorage` live under `data/lightrag/investment_research/`; generated
   index data is gitignored and never committed.
