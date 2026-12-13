@@ -492,7 +492,9 @@ def are_comparable(a: CanonicalValue, b: CanonicalValue) -> bool:
 def extract_year_columns(header: list[str]) -> dict[int, list[int]]:
     mapping: dict[int, list[int]] = {}
     for idx, cell in enumerate(header):
-        years = [int(y) for y in YEAR_RE.findall(cell or "")]
+        # "2019 Change (baseline year) vs 2019 (%)" names the same year twice;
+        # a duplicated period would misalign every positional value mapping.
+        years = sorted({int(y) for y in YEAR_RE.findall(cell or "")}, reverse=True)
         if years:
             mapping[idx] = years
     return mapping
@@ -701,6 +703,83 @@ def _transposed_candidates(
     return output
 
 
+def _flattened_year_row(
+    cells: list[str],
+    *,
+    label: str,
+    label_idx: int,
+    year_columns: dict[int, list[int]],
+    header: list[str],
+    periods: list[int],
+    caption: str | None,
+    caption_unit: str | None,
+    caption_currency: str | None,
+    segment_table: bool,
+) -> list[TableRowCandidate]:
+    """Recover a row whose year values were merged into one year cell.
+
+    Layout extraction sometimes collapses every reporting-year figure into the
+    first year column ("450,361 512,561 731,733") and leaves the remaining year
+    columns empty, with only a percentage/change column populated (Sanofi FY2023
+    CSR p.55). Only that exact shape is accepted: one value-bearing year cell
+    whose value count matches the year headers, plus at least one percentage
+    change column proving the empty columns are not omitted years. Segment
+    tables and any other shape stay ambiguous and produce nothing.
+    """
+    if segment_table or len(year_columns) < 2:
+        return []
+    value_cell: tuple[int, str] | None = None
+    for col_idx in year_columns:
+        if col_idx == label_idx or col_idx >= len(cells):
+            continue
+        text = str(cells[col_idx] or "").strip()
+        if not text:
+            continue
+        if "%" in text:
+            continue
+        if value_cell is not None:
+            # More than one year column carries values: a normal row, not a
+            # collapsed one. Let the standard per-column path handle it.
+            return []
+        value_cell = (col_idx, text)
+    # A percentage change column can sit outside the detected year columns
+    # (the layout merged it one cell past the year headers).
+    saw_change_column = any(
+        "%" in str(cell or "") for idx, cell in enumerate(cells) if idx != label_idx
+    )
+    if value_cell is None or not saw_change_column:
+        return []
+    col_idx, text = value_cell
+    if not _VALUE_CELL_RE.match(text):
+        return []
+    values = _cell_values(text)
+    years = [
+        year
+        for _, column_years in sorted(year_columns.items())
+        for year in sorted(column_years, reverse=True)
+    ]
+    if len(values) < 2 or len(values) != len(years):
+        return []
+    unit_text = " ".join([caption or "", header[0] if header else "", header[col_idx]])
+    unit, currency = detect_unit(unit_text)
+    output: list[TableRowCandidate] = []
+    for value, period in zip(values, years, strict=True):
+        if periods and period not in periods:
+            continue
+        output.append(
+            TableRowCandidate(
+                period=period,
+                value=value,
+                row_label=label,
+                column_header=str(period),
+                unit=unit or caption_unit,
+                currency=currency or caption_currency,
+                confidence=0.75,
+            )
+        )
+    return output
+
+
 def candidates_from_table(
     columns: list[Any],
     rows: list[Any],
@@ -745,6 +824,21 @@ def candidates_from_table(
             output.extend(transposed)
             produced = bool(transposed)
         else:
+            flattened = _flattened_year_row(
+                cells,
+                label=label,
+                label_idx=label_idx,
+                year_columns=year_columns,
+                header=header,
+                periods=periods,
+                caption=caption,
+                caption_unit=caption_unit,
+                caption_currency=caption_currency,
+                segment_table=segment_table,
+            )
+            if flattened:
+                output.extend(flattened)
+                continue
             # Avoid section headers that have no numeric cells.
             for col_idx, years in year_columns.items():
                 if col_idx >= len(cells):
