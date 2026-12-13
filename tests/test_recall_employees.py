@@ -244,5 +244,6 @@ def test_record_financial_fact_rejects_implausible_headcount(db_session, users):
         quote="Total employees | December 31, 2022 | 91,573",
     )
     assert accepted is not None
+    db_session.commit()
     stored = db_session.scalars(select(FinancialFact).where(FinancialFact.metric == "employees")).all()
     assert [fact.value for fact in stored] == [91_573]
