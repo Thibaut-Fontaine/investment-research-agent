@@ -15,6 +15,7 @@ while running the evaluation suite:
   ``tests/test_recall_employees.py``; it must stay impossible to re-introduce.
 """
 
+from types import SimpleNamespace
 from uuid import UUID
 
 from app.db.models import DocumentType
@@ -198,11 +199,12 @@ def _table_candidate(
     label: str = "Net sales",
     scope: str | None = None,
     period: int | None = None,
+    unit: str = "million",
 ) -> FactCandidate:
     return FactCandidate(
         period=period if period is not None else min(fiscal_year, 2024),
         value=value,
-        unit="million",
+        unit=unit,
         currency="EUR",
         document_id=document_id,
         document_title=f"Sanofi 20-F {fiscal_year}",
@@ -345,3 +347,228 @@ def _plan_for_summary():
         periods=[2022, 2023, 2024],
         needs_financial=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# 5. A regional question can never resolve to the group figure
+# ---------------------------------------------------------------------------
+
+
+def test_regional_question_picks_the_region_slice_over_the_group_total():
+    from app.agents.nodes import _select_series
+
+    group = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023, label="Total net sales")
+    us = _table_candidate(
+        18984,
+        fiscal_year=2023,
+        document_id=DOC_2023,
+        label="Net sales - United States",
+        scope="segment",
+    )
+    question = "What were Sanofi's net sales in the United States in FY2023?"
+    selected = _select_series(
+        [group, us], [2023], question, "revenue", allow_segments=True
+    )
+    assert selected == {2023: us}
+
+
+def test_regional_question_ranks_a_bare_region_row_above_sales_wording():
+    """Sanofi segment tables label rows "United States", not "Net sales - ..."."""
+    from app.agents.nodes import _select_series
+
+    group = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023)
+    us = _table_candidate(
+        18984, fiscal_year=2023, document_id=DOC_2023, label="United States", scope="segment"
+    )
+    question = "What were Sanofi's net sales in the United States in FY2023?"
+    selected = _select_series(
+        [group, us], [2023], question, "revenue", allow_segments=True
+    )
+    assert selected[2023].value == 18984
+
+
+def test_regional_question_without_a_matching_slice_resolves_nothing():
+    from app.agents.nodes import _select_series
+
+    group = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023)
+    question = "What were Sanofi's net sales in Japan in FY2023?"
+    assert (
+        _select_series([group], [2023], question, "revenue", allow_segments=True) == {}
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. Footnote markers are never mistaken for a second merged column
+# ---------------------------------------------------------------------------
+
+
+def test_parenthesised_and_plain_footnote_markers_are_not_values():
+    from app.tools.financial import extract_row_values
+
+    assert extract_row_values("43,070 1") == [43070.0]
+    assert extract_row_values("43,070(1)") == [43070.0]
+    assert extract_row_values("43,070 (1)") == [43070.0]
+
+
+def test_footnote_marker_in_a_value_cell_keeps_the_row():
+    found = candidates_from_table(
+        ["(\u20ac million)", "2023"],
+        [["Total net sales", "43,070 1"]],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2023],
+    )
+    assert [round(candidate.value) for candidate in found] == [43070]
+
+
+def test_single_numbered_label_line_keeps_a_multi_value_cell():
+    """One "1." line item is not a merged segment cell."""
+    found = candidates_from_table(
+        ["(tCO2e)", "2024", "2019 % 2023"],
+        [["1. Purchased goods and services", "15,000 12,000"]],
+        aliases=["purchased goods"],
+        periods=[2024],
+    )
+    assert [round(candidate.value) for candidate in found] == [15000]
+
+
+# ---------------------------------------------------------------------------
+# 7. Segment labels are Sanofi-specific only when they carry a separator
+# ---------------------------------------------------------------------------
+
+
+def test_segment_label_requires_a_separator_or_an_explicit_hierarchy_word():
+    from app.tools.financial import is_segment_label
+
+    assert not is_segment_label("Consumer Products")
+    assert not is_segment_label("North America")
+    assert not is_segment_label("Consumer Healthcare")
+    assert is_segment_label("Net sales - United States")
+    assert is_segment_label("Net sales - Europe")
+    assert is_segment_label("Net sales - Consumer Healthcare")
+    assert is_segment_label("Pharmaceuticals segment")
+    assert not is_segment_label("Total net sales - Europe")
+    # A value-column header names its segment directly.
+    assert is_segment_label("Europe", header=True)
+    assert not is_segment_label("Europe")
+
+
+def test_non_sanofi_region_and_consumer_rows_stay_consolidated():
+    loreal = candidates_from_table(
+        ["(\u20ac million)", "2024", "2023"],
+        [["Consumer Products", "15,000", "14,500"]],
+        aliases=["consumer products", "sales"],
+        periods=[2024, 2023],
+    )
+    assert loreal
+    assert all(candidate.scope is None for candidate in loreal)
+
+    schneider = candidates_from_table(
+        ["(\u20ac million)", "2024", "2023"],
+        [["North America", "4,000", "3,800"]],
+        aliases=["north america", "sales"],
+        periods=[2024, 2023],
+    )
+    assert schneider
+    assert all(candidate.scope is None for candidate in schneider)
+
+
+def test_sanofi_slices_are_still_excluded_from_a_group_question():
+    from app.agents.nodes import _select_series
+
+    found = candidates_from_table(
+        ["(\u20ac million)", "2023"],
+        [
+            ["Net sales - United States", "18,984"],
+            ["Net sales - Europe", "10,392"],
+        ],
+        aliases=["revenue", "net sales", "sales"],
+        periods=[2023],
+    )
+    assert found
+    assert all(candidate.scope == "segment" for candidate in found)
+    assert (
+        _select_series(found, [2023], "What were Sanofi's net sales in FY2023?", "revenue")
+        == {}
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. The perimeter note states possibilities, not an invented cause
+# ---------------------------------------------------------------------------
+
+
+def _non_sanofi_restatement() -> list[FactCandidate]:
+    return [
+        _table_candidate(1000, fiscal_year=2023, document_id=DOC_2023, period=2023),
+        _table_candidate(1100, fiscal_year=2024, document_id=DOC_2024, period=2023),
+        _table_candidate(1200, fiscal_year=2024, document_id=DOC_2024, period=2024),
+    ]
+
+
+def test_non_sanofi_perimeter_note_does_not_assert_a_cause():
+    from app.agents.nodes import _mixed_perimeter_note, _select_series
+
+    candidates = _non_sanofi_restatement()
+    selected = _select_series(candidates, [2023, 2024], "Compare net sales", "revenue")
+    note = _mixed_perimeter_note(selected, candidates, [2023, 2024], "revenue", "L'Or\u00e9al")
+    assert note is not None
+    lowered = note.lower()
+    assert "opella" not in lowered
+    assert "may reflect a restatement, scope change or reclassification" in lowered
+    assert "after a scope change" not in lowered
+
+
+def test_perimeter_note_never_compares_values_in_incomparable_units():
+    from app.agents.nodes import _mixed_perimeter_note
+
+    chosen = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023, period=2023)
+    current = _table_candidate(41081, fiscal_year=2024, document_id=DOC_2024, period=2024)
+    margin = _table_candidate(
+        50, fiscal_year=2024, document_id=DOC_2024, period=2023, unit="percent"
+    )
+    selected = {2023: chosen, 2024: current}
+    assert (
+        _mixed_perimeter_note(selected, [chosen, current, margin], [2023, 2024], "revenue", "Sanofi")
+        is None
+    )
+
+
+def test_perimeter_note_is_computed_after_the_extraction_fallback(monkeypatch):
+    from app.agents import nodes as nodes_module
+    from app.agents.planner import ResearchPlan
+
+    selected_2023 = _table_candidate(43070, fiscal_year=2023, document_id=DOC_2023, period=2023)
+    prose_2022 = _table_candidate(
+        42997, fiscal_year=2022, document_id=DOC_2022, period=2022, label="Net sales"
+    )
+    plan = ResearchPlan(
+        intent="financial_comparison",
+        company="Sanofi",
+        metrics=["revenue"],
+        periods=[2022, 2023],
+        needs_financial=True,
+    )
+    tool = SimpleNamespace(
+        compare_financial_periods=lambda payload: SimpleNamespace(candidates=[selected_2023])
+    )
+    state = {"plan": plan, "question": "Compare Sanofi's net sales", "missing": []}
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(nodes_module, "_candidate_evidence", lambda ctx, candidate: None)
+    monkeypatch.setattr(
+        nodes_module, "_extract_facts_from_evidence", lambda *args, **kwargs: [prose_2022]
+    )
+
+    def fake_note(selected, candidates, periods, metric=None, company=None):
+        captured["selected"] = dict(selected)
+        captured["candidates"] = list(candidates)
+        return "PERIMETER-NOTE"
+
+    monkeypatch.setattr(nodes_module, "_mixed_perimeter_note", fake_note)
+
+    result = nodes_module.financial_node(state, SimpleNamespace(tool=tool))
+
+    # The prose-resolved FY2022 period is part of the series the note describes.
+    assert set(captured["selected"]) == {2022, 2023}
+    assert prose_2022 in captured["candidates"]
+    assert "PERIMETER-NOTE" in result["missing"]
