@@ -69,12 +69,17 @@ def _plausible_label(metric: str, label: str) -> bool:
         return False
     if metric == "revenue" and re.search(
         r"growth|margin|per share|cost of|expense|deferred|contract|forward|currency|hedg|derivative|"
-        r"emission|ghg|intensity|per net revenue|tco",
+        r"emission|ghg|intensity|per net revenue|tco|"
+        # Other revenues sit beside net sales in the income statement and are
+        # not the consolidated top line. Discontinued operations (Opella) are a
+        # separate scope. Neither may satisfy a consolidated revenue question.
+        r"other revenue|other income|other sales|\bopella\b|discontinued|ifrs\s*5",
         lowered,
     ):
         return False
     if metric == "net_income" and re.search(
-        r"tax rate|effective tax|margin|per share|before tax|operating income|ebit|diluted|basic",
+        r"tax rate|effective tax|margin|per share|before tax|operating income|ebit|diluted|basic|"
+        r"\bopella\b|discontinued|ifrs\s*5",
         lowered,
     ):
         return False
@@ -96,6 +101,38 @@ def _plausible_fact(metric: str, label: str | None, quote: str | None) -> bool:
         headline = quote.split("|", 1)[0]
         return _plausible_label(metric, headline)
     return True
+
+
+_DISCONTINUED_SCOPE_RE = re.compile(
+    r"discontinued\s+operation|ifrs\s*5|held\s+for\s+sale|\bopella\b", re.IGNORECASE
+)
+_CONTINUING_SCOPE_RE = re.compile(r"continuing\s+operation", re.IGNORECASE)
+
+
+def _table_scope(rows: list[Any] | None, caption: str | None = None) -> str | None:
+    """Classify a table as reporting a discontinued operation, if it does.
+
+    A discontinued-operations table (Sanofi's Opella note) has a ``Net sales``
+    row and a ``Net income from discontinued operations (Opella)`` row but no
+    ``continuing operations`` row. The consolidated income statement mentions
+    both, so the presence of the continuing-operations line keeps it a group
+    table. This is deliberately table-level: a single ``Net sales`` row cannot
+    tell a reader which scope it belongs to.
+    """
+    parts: list[str] = []
+    for row in rows or []:
+        if isinstance(row, (list, tuple)):
+            parts.extend(str(cell or "") for cell in row)
+        else:
+            parts.append(str(row or ""))
+    text = " ".join(parts)
+    if caption:
+        text = f"{text} {caption}"
+    if not _DISCONTINUED_SCOPE_RE.search(text):
+        return None
+    if _CONTINUING_SCOPE_RE.search(text):
+        return None
+    return "discontinued"
 
 
 def default_graph_backend(
@@ -395,7 +432,18 @@ class ToolRunner:
 
         candidates: list[FactCandidate] = []
         seen: set[tuple] = set()
+        # Consolidated revenue/net income must not pick up a discontinued
+        # operation's slice (Sanofi's Opella note restates FY2023 net sales at
+        # 4,884 in a table whose own rows name the Opella discontinued
+        # operation). Tag the table's scope and keep it out of the group series
+        # unless the caller explicitly asks for discontinued operations.
+        scope_sensitive = metric in {"revenue", "net_income"}
         for table, document in rows:
+            table_scope = (
+                _table_scope(table.rows_json, table.caption) if scope_sensitive else None
+            )
+            if table_scope == "discontinued" and not payload.include_discontinued:
+                continue
             found = candidates_from_table(
                 table.columns_json,
                 table.rows_json,
@@ -449,6 +497,7 @@ class ToolRunner:
                         source_kind="table",
                         confidence=candidate.confidence,
                         table_caption=table.caption,
+                        scope=table_scope,
                         verified=False,
                     )
                 )

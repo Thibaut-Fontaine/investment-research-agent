@@ -326,16 +326,24 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
     for metric_input in plan.metrics[:4]:
         metric = normalize_metric(metric_input)
         periods = plan.periods[:5]
+        selector_query = state.get("question", "")
+        allow_discontinued = asks_discontinued(selector_query)
         comparison = ctx.tool.compare_financial_periods(
-            ComparePeriodsInput(metric=metric_input, company=plan.company, periods=periods)
+            ComparePeriodsInput(
+                metric=metric_input,
+                company=plan.company,
+                periods=periods,
+                include_discontinued=allow_discontinued,
+            )
         )
         metric_candidates = comparison.candidates
-        selected: dict[int, FactCandidate] = {}
-        selector_query = state.get("question", "")
-        for period in periods:
-            candidate = _select_primary(metric_candidates, period, selector_query, metric)
-            if candidate is not None:
-                selected[period] = candidate
+        selected = _select_series(
+            metric_candidates,
+            periods,
+            selector_query,
+            metric,
+            allow_discontinued=allow_discontinued,
+        )
 
         unresolved = [p for p in periods if p not in selected]
         if unresolved or plan.intent == "contradiction":
@@ -346,6 +354,8 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
                 ctx, plan, metric, unresolved or periods, metric_candidates
             )
             for candidate in extracted:
+                if not allow_discontinued and _is_discontinued(candidate):
+                    continue
                 selected.setdefault(candidate.period, candidate)
                 metric_candidates.append(candidate)
             unresolved = [p for p in periods if p not in selected]
@@ -427,8 +437,12 @@ def _select_primary(
     group = [c for c in candidates if c.period == period]
     if not group:
         return None
-    query_tokens = _selector_tokens(metric_query)
+    return min(
+        group, key=_candidate_rank(_selector_tokens(metric_query), metric, period)
+    )
 
+
+def _candidate_rank(query_tokens: set[str], metric: str | None, period: int) -> Any:
     def doc_priority(c: FactCandidate) -> int:
         raw = c.document_doc_type
         doc_type = raw.value if hasattr(raw, "value") else str(raw or "")
@@ -461,7 +475,127 @@ def _select_primary(
             str(c.chunk_id),
         )
 
-    return min(group, key=rank)
+    return rank
+
+
+_DISCONTINUED_TEXT_RE = re.compile(
+    r"discontinued\s+operation|ifrs\s*5|held\s+for\s+sale|\bopella\b", re.IGNORECASE
+)
+_CONTINUING_TEXT_RE = re.compile(r"continuing\s+operation", re.IGNORECASE)
+
+
+def _scope_from_text(text: str | None) -> str | None:
+    """Discontinued-operation signal from a passage, mirroring ``_table_scope``."""
+    value = text or ""
+    if not _DISCONTINUED_TEXT_RE.search(value):
+        return None
+    if _CONTINUING_TEXT_RE.search(value):
+        return None
+    return "discontinued"
+
+
+def _is_discontinued(candidate: FactCandidate) -> bool:
+    if candidate.scope:
+        return candidate.scope == "discontinued"
+    return _scope_from_text(f"{candidate.row_label or ''} {candidate.quote or ''}") == (
+        "discontinued"
+    )
+
+
+def asks_discontinued(question: str) -> bool:
+    """Does the question explicitly ask about a discontinued operation?"""
+    return bool(
+        re.search(
+            r"discontinued|opella|ifrs\s*5|held\s+for\s+sale", question, re.IGNORECASE
+        )
+    )
+
+
+def _select_series(
+    candidates: list[FactCandidate],
+    periods: list[int],
+    metric_query: str,
+    metric: str | None = None,
+    *,
+    allow_discontinued: bool = False,
+) -> dict[int, FactCandidate]:
+    """Pick one comparable series across ``periods``.
+
+    Mixing an as-reported period with a later restatement is the bug behind the
+    bogus Sanofi FY2022 ``37,651`` (2024 report, Opella excluded) against an
+    as-reported FY2023 ``43,070``. Preference order:
+
+    1. Source-year as-reported values, when every requested period has one.
+    2. Otherwise, all values from one (latest) document whose table covers
+       every requested period — a restated series on a consistent basis.
+    3. Otherwise the best candidate per period.
+    """
+    ordered = [p for p in periods if any(c.period == p for c in candidates)]
+    if not ordered:
+        return {}
+    groups: dict[int, list[FactCandidate]] = {}
+    for period in ordered:
+        group = [
+            c
+            for c in candidates
+            if c.period == period and (allow_discontinued or not _is_discontinued(c))
+        ]
+        if group:
+            groups[period] = group
+    if not groups:
+        return {}
+    ordered = [p for p in ordered if p in groups]
+    query_tokens = _selector_tokens(metric_query)
+
+    def best(group: list[FactCandidate], period: int) -> FactCandidate:
+        return min(group, key=_candidate_rank(query_tokens, metric, period))
+
+    # 1. A complete as-reported series (document fiscal year == period).
+    as_reported: dict[int, FactCandidate] = {}
+    for period in ordered:
+        matches = [c for c in groups[period] if c.document_fiscal_year == period]
+        if not matches:
+            as_reported = {}
+            break
+        as_reported[period] = best(matches, period)
+    if len(as_reported) == len(ordered):
+        return as_reported
+
+    # 2. Every requested period stated by the same document.
+    by_document: dict[UUID, dict[int, list[FactCandidate]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for period, group in groups.items():
+        for candidate in group:
+            by_document[candidate.document_id][period].append(candidate)
+    complete = {
+        document_id: per_period
+        for document_id, per_period in by_document.items()
+        if len(per_period) == len(ordered)
+    }
+    if complete:
+        def document_priority(
+            item: tuple[UUID, dict[int, list[FactCandidate]]]
+        ) -> tuple[int, float, str]:
+            document_id, per_period = item
+            fiscal_year = max(
+                (c.document_fiscal_year or 0 for group in per_period.values() for c in group),
+                default=0,
+            )
+            quality = max(
+                _source_quality(c) for group in per_period.values() for c in group
+            )
+            return (-fiscal_year, -quality, str(document_id))
+
+        document_id, _ = min(complete.items(), key=document_priority)
+        return {
+            period: best(
+                [c for c in groups[period] if c.document_id == document_id], period
+            )
+            for period in ordered
+        }
+
+    return {period: best(groups[period], period) for period in ordered}
 
 
 _CONSOLIDATED_CAPTION_RE = re.compile(
@@ -682,13 +816,36 @@ def _extract_facts_from_evidence(
             ctx.used_llm = True
             ctx.llm_calls += 1
             if extracted:
-                return extracted
+                return _tag_scopes(extracted, subset)
         except Exception as exc:
             logger.warning(
                 "financial extraction failed; falling back to rules",
                 extra={"error": str(exc)[:300]},
             )
-    return _rule_extract(ctx, company, metric, periods, subset)
+    return _tag_scopes(_rule_extract(ctx, company, metric, periods, subset), subset)
+
+
+def _tag_scopes(
+    extracted: list[FactCandidate], evidence: list[EvidenceItem]
+) -> list[FactCandidate]:
+    """Attach the passage's scope to facts extracted from it.
+
+    A figure quoted from the Opella discontinued-operations note must not be
+    compared with the consolidated group series, even when its row label is a
+    bare "Net sales".
+    """
+    by_location = {(e.document_id, e.page_number): e for e in evidence}
+    for candidate in extracted:
+        if candidate.scope:
+            continue
+        source = by_location.get((candidate.document_id, candidate.page_number))
+        if source is not None:
+            candidate.scope = _scope_from_text(source.excerpt)
+            if candidate.scope is None:
+                candidate.scope = _scope_from_text(candidate.quote)
+        else:
+            candidate.scope = _scope_from_text(candidate.quote)
+    return extracted
 
 
 EXTRACT_SYSTEM = """You extract financial facts from retrieved document passages.
@@ -1043,6 +1200,11 @@ def _detect_numeric_contradictions(
     for metric, candidates in candidates_by_metric.items():
         groups: dict[tuple[int, str], list[FactCandidate]] = defaultdict(list)
         for candidate in candidates:
+            if _is_discontinued(candidate):
+                # A discontinued operation's slice (Opella FY2023 net sales
+                # 4,884) is not a competing estimate of the group figure; pairing
+                # it with 43,070 produced a bogus "contradiction".
+                continue
             label = _normalize_label(candidate.row_label or candidate.quote)
             if not label:
                 continue

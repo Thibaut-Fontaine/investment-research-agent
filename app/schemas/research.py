@@ -142,6 +142,7 @@ class ComparePeriodsInput(BaseModel):
     company: str = Field(min_length=1, max_length=255)
     periods: list[int] = Field(default_factory=list)
     limit: int = Field(default=60, ge=1, le=200)
+    include_discontinued: bool = False
 
 
 class FactCandidate(BaseModel):
@@ -161,6 +162,10 @@ class FactCandidate(BaseModel):
     source_kind: str = "table"
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     table_caption: str | None = None
+    #: ``"discontinued"`` when the table reports a discontinued operation
+    #: (Opella, IFRS 5, held for sale). Consolidated revenue/net income
+    #: selections must not mix such a row with group figures.
+    scope: str | None = None
     verified: bool = False
 
     @field_validator("unit")
