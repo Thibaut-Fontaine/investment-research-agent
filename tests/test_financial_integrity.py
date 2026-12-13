@@ -152,6 +152,38 @@ def test_series_never_selects_segment_slices():
     assert selected[2023].value == 43070
 
 
+def test_single_period_keeps_the_label_based_winner():
+    from app.agents.nodes import _select_series
+
+    candidates = [
+        _candidate(
+            297700,
+            2023,
+            2023,
+            DOC_ESG_2023,
+            "2023 CSR",
+            "Direct emissions Scope 1",
+            doc_type=DocumentType.ESG_REPORT,
+        ),
+        _candidate(
+            332470,
+            2023,
+            2024,
+            DOC_ESG_2024,
+            "2024 Sustainability Statement",
+            "Gross Scope 1 emissions",
+            doc_type=DocumentType.ESG_REPORT,
+        ),
+    ]
+    selected = _select_series(
+        candidates,
+        [2023],
+        "What were Sanofi's gross Scope 1 GHG emissions in FY2023?",
+        "scope1_emissions",
+    )
+    assert selected[2023].value == 332470
+
+
 def test_contradictions_ignore_discontinued_operations_rows():
     from app.agents.nodes import _detect_numeric_contradictions
 

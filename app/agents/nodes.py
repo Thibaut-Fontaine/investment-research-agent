@@ -567,6 +567,11 @@ def _select_series(
     def best(group: list[FactCandidate], period: int) -> FactCandidate:
         return min(group, key=_candidate_rank(query_tokens, metric, period))
 
+    if len(ordered) == 1:
+        # A single period cannot mix vintages; keep the label-based winner.
+        period = ordered[0]
+        return {period: best(groups[period], period)}
+
     # 1. A complete as-reported series (document fiscal year == period).
     as_reported: dict[int, FactCandidate] = {}
     for period in ordered:
