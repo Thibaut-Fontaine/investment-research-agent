@@ -475,18 +475,82 @@ def _answer_numbers(answer, *, include_contradictions: bool = False) -> list[flo
     return values
 
 
+def _comparison_values(answer, periods: set[int] | None) -> list[float]:  # type: ignore[no-untyped-def]
+    values: list[float] = []
+    for comparison in answer.comparisons:
+        for period in comparison.periods:
+            if period.value is None:
+                continue
+            if periods is not None and period.period not in periods:
+                continue
+            values.append(abs(period.value))
+    return values
+
+
+def _contradiction_values(answer) -> list[float]:  # type: ignore[no-untyped-def]
+    values: list[float] = []
+    for contradiction in answer.contradictions:
+        for source in (contradiction.source_a, contradiction.source_b):
+            if source.value is not None:
+                values.append(abs(source.value))
+    return values
+
+
+def _expected_hits(
+    expected_numbers: list[Any], values: list[float]
+) -> int:
+    """Maximum one-to-one assignment of expected numbers to observed values.
+
+    Each expected value must be matched to a distinct observed value, so three
+    period values cannot satisfy three expected numbers by repeating one of
+    them.
+    """
+    matches: list[list[int]] = [
+        [
+            index
+            for index, value in enumerate(values)
+            if numbers_match(abs(expected.value), value, expected.tolerance)
+        ]
+        for expected in expected_numbers
+    ]
+    assigned = [-1] * len(values)
+
+    def augment(expected_index: int, seen: set[int]) -> bool:
+        for value_index in matches[expected_index]:
+            if value_index in seen:
+                continue
+            seen.add(value_index)
+            if assigned[value_index] == -1 or augment(assigned[value_index], seen):
+                assigned[value_index] = expected_index
+                return True
+        return False
+
+    return sum(
+        1 for expected_index in range(len(expected_numbers)) if augment(expected_index, set())
+    )
+
+
 def _answer_accuracy(question: EvalQuestion, answer) -> float:  # type: ignore[no-untyped-def]
     if question.should_refuse:
         return 1.0 if answer.refusal else 0.0
     if question.expected_numbers:
-        values = _answer_numbers(
-            answer, include_contradictions=bool(question.expect_contradiction)
-        )
-        hits = sum(
-            1
-            for expected in question.expected_numbers
-            if any(numbers_match(abs(expected.value), abs(v), expected.tolerance) for v in values)
-        )
+        # A comparison question's expected source values must be the comparison
+        # period values for the expected periods. Letting any number anywhere in
+        # facts or prose satisfy them passed answers that compared a restated
+        # FY2022 with an as-reported FY2023.
+        if question.expect_contradiction:
+            values = _contradiction_values(answer) + _comparison_values(
+                answer, set(question.periods) if question.periods else None
+            )
+        elif (
+            question.category == "financial_comparison"
+            and question.periods
+            and answer.comparisons
+        ):
+            values = _comparison_values(answer, set(question.periods))
+        else:
+            values = _answer_numbers(answer, include_contradictions=False)
+        hits = _expected_hits(question.expected_numbers, values)
         return hits / len(question.expected_numbers)
     if question.expected_answer:
         text = " ".join([answer.summary] + [f.statement for f in answer.verified_facts]).lower()
