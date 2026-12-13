@@ -1456,11 +1456,48 @@ def _validated_llm_claim(
         return None
     if not _numbers_are_grounded(text, set(ids), facts, comparisons, evidence=ctx.evidence):
         return None
-    return Fact(
-        statement=text[:800],
-        evidence_ids=ids,
-        status="verified" if raw.get("type", "fact") == "fact" else "partially_supported",
-    )
+    status: str = "verified" if raw.get("type", "fact") == "fact" else "partially_supported"
+    if status == "verified" and _restates_derived_value(
+        text, set(ids), facts, comparisons, evidence=ctx.evidence
+    ):
+        # The numbers only exist because we computed a change; no cited passage
+        # states them, so the claim is a calculation, never a verified fact.
+        status = "calculation"
+    return Fact(statement=text[:800], evidence_ids=ids, status=status)
+
+
+def _restates_derived_value(
+    text: str,
+    evidence_ids: set[str],
+    facts: list[Fact],
+    comparisons: list[MetricComparison],
+    *,
+    evidence: list[EvidenceItem] | None = None,
+) -> bool:
+    """Does the claim assert a number that only a calculation produced?"""
+    literal: list[float] = []
+    for item in evidence or []:
+        if not evidence_ids or item.evidence_id in evidence_ids:
+            literal.extend(abs(n) for n in extract_numbers(item.excerpt))
+    for fact in facts:
+        if fact.value is None or fact.status == "calculation":
+            continue
+        if set(fact.evidence_ids) & evidence_ids:
+            literal.append(abs(fact.value))
+    derived: list[float] = []
+    for comparison in comparisons:
+        for change in comparison.changes:
+            derived.append(abs(change.absolute_change))
+            if change.percentage_change is not None:
+                derived.append(abs(change.percentage_change))
+    for number in extract_numbers(text):
+        if 2015 <= abs(number) <= 2030 and float(number).is_integer():
+            continue
+        if any(numbers_match(abs(number), value) for value in literal):
+            continue
+        if any(numbers_match(abs(number), value) for value in derived):
+            return True
+    return False
 
 
 def _summary_is_grounded(
