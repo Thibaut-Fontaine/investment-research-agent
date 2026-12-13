@@ -1,8 +1,9 @@
 # Build status — Investment Research Agent MVP
 
-Updated: 2026-12-11
-Branch: `main` (LightRAG graph retrieval and unit normalization merged from
-`fix/unit-normalization`)
+Updated: 2026-12-13
+
+Current branch: `main` (the only working tree; no sibling build worktrees are
+used for this project).
 
 ## Wave plan
 
@@ -13,11 +14,11 @@ Branch: `main` (LightRAG graph retrieval and unit normalization merged from
 | 2 | PDF ingestion, tables, embeddings, hybrid retrieval | done |
 | 3 | Typed tools + unit tests | done |
 | 4 | LangGraph multi-agent workflow | done |
-| 5 | Evaluation dataset + runner | runner done, dataset in progress |
-| 6 | React UI | done (builds) |
-| 7 | Real CAC40 corpus, demo scenarios, review, merge | corpus downloading/ingesting |
-| 8 | Optional LightRAG adapter, source map, index CLI, `lightrag_query` tool | done on `feat/lightrag` |
-| 9 | LightRAG graph routing + cited graph evidence in the LangGraph run | done on `feat/lightrag-graph` |
+| 5 | Evaluation dataset + runner | done (32-question dataset) |
+| 6 | React UI | done (production build passes) |
+| 7 | Real CAC40 corpus, demo scenarios, review, merge | manifest verified (36 PDFs); ingest and demo run locally |
+| 8 | Optional LightRAG adapter, source map, index CLI, `lightrag_query` tool | done, merged to `main` |
+| 9 | LightRAG graph routing + cited graph evidence in the LangGraph run | done, merged to `main` |
 
 ## Decisions
 
@@ -38,25 +39,39 @@ Branch: `main` (LightRAG graph retrieval and unit normalization merged from
 - Corpus: 36 public PDFs, 10 CAC40 companies, FY2022–FY2024, plus Sanofi ESG
   and results presentations. BNP FY2024 restricted to credit/admin for RBAC
   demo.
-- Worktree used for the build; squash merge to `main` after review.
+- LightRAG: optional, disabled by default (`LIGHTRAG_ENABLED=false`), focused
+  Sanofi index capped by `LIGHTRAG_MAX_CHUNKS`, file-backed workspace plus
+  `source_map.json`, pinned `lightrag-hku==1.5.7` (Python 3.10).
 
 ## Notes
 
 - 241 unit/integration tests pass (hash embeddings, no LLM key; 1 opt-in
   LightRAG integration test skipped).
+- LightRAG graph retrieval is merged to `main`: `graph_research` node, typed
+  `lightrag_query` tool, source-map grounding to real chunks/pages, RBAC
+  re-check and degraded mode.
+- Evaluation metrics are **pending**: the 32-question benchmark must be run
+  locally on the demo corpus (`python scripts/run_evaluation.py --output
+  reports/latest.md`). No metric numbers are claimed here until that run is
+  published.
 - Frontend production build passes.
-- Full corpus ingestion is running; evaluation dataset and final metrics
-  follow.
 - Correctness hardening merged to `main` (2026-12-11, `fix/agent-robustness`):
   deterministic retrieval ordering (dense + lexical, HNSW tie-break), fixed
   numeric parsing and transposed/ambiguous table headers, citations restricted
   to their own cited evidence (stored table/page text), headline and narrative
   claims require citations, contradiction units/footnotes normalized, RBAC and
   company-filter scope checked, and confidence drops when no facts verify.
-- fix/evidence-grounding (2026-12-11): table citations quote stored table/page text; headline and narrative citations validated.
-- feat/lightrag (2026-12-11): optional graph layer added, disabled by default. `lightrag-hku==1.5.7` installed (tenacity 9.2.1→9.1.4, within pin). Real adapter executed once with hash embeddings and a fake extraction LLM (no API cost): insert→`aquery_data`→source-map→page mapping verified.
-- feat/lightrag-graph (2026-12-11): qualitative/ESG questions now route through a `graph_research` node when `LIGHTRAG_ENABLED=true`; graph passages are merged into the evidence store as page-level citations, deduplicated, RBAC re-checked and non-fatal when degraded. Financial/contradiction routing unchanged. Period-variance unit normalization fixed (41,635 vs 41.6 billion).
+- `fix/evidence-grounding` (2026-12-11): table citations quote stored table/page
+  text; headline and narrative citations validated.
+- `feat/lightrag` (2026-12-11): optional graph layer added, disabled by
+  default. Real adapter executed once with hash embeddings and a fake extraction
+  LLM (no API cost): insert → `aquery_data` → source-map → page mapping
+  verified.
+- `feat/lightrag-graph` (2026-12-11): qualitative/ESG questions route through a
+  `graph_research` node when `LIGHTRAG_ENABLED=true`; graph passages merge into
+  the evidence store as page-level citations, deduplicated, RBAC re-checked and
+  non-fatal when degraded. Financial/contradiction routing unchanged.
+  Period-variance unit normalization fixed (41,635 vs 41.6 billion).
 - 2026-12-13: LightRAG graph retrieval and unit normalization merged to `main`
   (`fix/unit-normalization`). 241 tests pass (hash embeddings, no LLM key; 1
-  opt-in LightRAG integration test skipped); ruff clean. Evaluation metrics
-  pending.
+  opt-in LightRAG integration test skipped); ruff clean.

@@ -39,6 +39,12 @@ value carries an `[E#]` citation, and clicking it opens the page excerpt.
 The FY2024 market-based total is 374,349 tCO2e (Scope 1 298,485 + Scope 2
 75,864), reported on page 38 of the 2024 Sustainability Statement.
 
+Optional: with `LIGHTRAG_ENABLED=true` and a Sanofi index built
+(`python scripts/index_lightrag.py --company Sanofi --limit 50`), this
+qualitative ESG question routes through `graph_research`, and any graph passage
+that maps back to a stored chunk appears as an ordinary page citation. With the
+flag off (the default) the answer is produced by standard retrieval.
+
 ## 3. Contradiction between two sources
 
 Ask:

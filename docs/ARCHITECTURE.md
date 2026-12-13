@@ -13,10 +13,11 @@ flowchart LR
         S[Services]
     end
     subgraph Agents[LangGraph]
-        RES[Research agent]
-        FIN[Financial data agent]
-        VER[Evidence verification agent]
-        REP[Reporting agent]
+        RES[research]
+        FIN[financial]
+        GRA[graph_research<br/>optional LightRAG]
+        VER[verify]
+        REP[report]
     end
     subgraph Tools[Typed tools]
         SD[search_documents]
@@ -26,24 +27,38 @@ flowchart LR
         CV[calculate_variance]
         VC[verify_claim]
         CP[check_document_permissions]
+        LQ[lightrag_query]
     end
     subgraph Data
-        PG[(PostgreSQL 16 + pgvector)]
+        PG[(PostgreSQL 16 + pgvector<br/>HNSW + full-text)]
+        LR[(LightRAG file store<br/>graph + source_map)]
         PDF[PDF files]
+        EVAL[(Evaluation harness + DB)]
     end
     LLM[OpenAI-compatible LLM<br/>DeepSeek by default]
+    EMB[fastembed MiniLM<br/>local CPU]
     LS[LangSmith optional]
 
     UI --> R
     R --> AUTH
     AUTH --> S
-    S --> Agents
+    S --> RES
+    RES -->|refusal| REP
+    RES --> FIN
+    RES --> GRA
+    RES --> VER
+    FIN --> VER
+    GRA --> VER
+    VER --> REP
     Agents --> Tools
     Tools --> PG
+    LQ --> LR
+    Tools --> PDF
+    PG --- EMB
     Agents --> LLM
     Agents -. traces .-> LS
-    S --> PG
-    S --> PDF
+    S --> EVAL
+    EVAL --> PG
 ```
 
 The application is deliberately layered:
@@ -54,9 +69,11 @@ The application is deliberately layered:
 | Services | use cases and transaction boundaries | `app/services` |
 | Agents | planning, routing, extraction, verification, reporting | `app/agents` |
 | Tools | typed, reusable capabilities with traces | `app/tools` |
+| Graph (optional) | LightRAG adapter, bounded indexer, source map, visibility | `app/lightrag` |
 | Retrieval | hybrid search, RBAC-aware SQL | `app/retrieval` |
 | Ingestion | PDF parsing, tables, chunking, embeddings | `app/ingestion` |
 | Data | SQLAlchemy models, pgvector, FTS indexes | `app/db` |
+| Evaluation | dataset, runner, stored runs and metrics | `eval/`, `app/services/evaluation_service.py` |
 
 Route handlers never execute SQL or call an LLM directly. Every document or
 chunk query passes through the visibility predicate in
@@ -132,25 +149,27 @@ denied IDs, which powers the permission tests.
 flowchart TD
     START([question]) --> RESEARCH[Research agent<br/>plan + retrieve]
     RESEARCH -->|out of scope / no evidence| REPORT[Reporting agent]
-    RESEARCH -->|financial intent| FIN[Financial data agent]
-    RESEARCH -->|qualitative / ESG / contradiction| VERIFY[Evidence verification agent]
+    RESEARCH -->|needs_financial| FIN[Financial data agent]
+    RESEARCH -->|qualitative / ESG + LIGHTRAG_ENABLED| GRAPH[graph_research<br/>lightrag_query]
+    RESEARCH -->|otherwise| VERIFY[Evidence verification agent]
     FIN --> VERIFY
+    GRAPH --> VERIFY
     VERIFY --> REPORT
     REPORT --> END([structured answer])
 ```
 
-With the optional graph layer enabled, qualitative and ESG questions without
-financial metrics pass through an extra node:
+### Routing after research
 
-```mermaid
-flowchart LR
-    RESEARCH[Research agent] -->|LIGHTRAG_ENABLED and qualitative/ESG| GRAPH[Knowledge-graph agent<br/>lightrag_query]
-    GRAPH --> VERIFY[Evidence verification agent]
-```
+| Condition | Next node | Rationale |
+|---|---|---|
+| `plan.out_of_scope`, or no evidence retrieved | `report` | Grounded refusal; never fabricate or run numeric extraction |
+| `needs_financial` with company, metrics and periods | `financial` | Only path that verifies figures and calculates variance |
+| Intent in `{qualitative, esg}`, company known, `LIGHTRAG_ENABLED=true` | `graph_research` | Adds entity/relation context as page-cited evidence |
+| Anything else | `verify` | Standard evidence verification and reconciliation |
 
-Conditional routing is explicit: non-financial questions never run the
-financial agent, questions without evidence go straight to a refusal, and the
-graph node is skipped entirely when `LIGHTRAG_ENABLED=false`.
+The graph route is skipped entirely when `LIGHTRAG_ENABLED=false`.
+Financial and contradiction questions keep the deterministic numeric path
+because a knowledge graph adds qualitative context, not verifiable figures.
 Each agent calls typed tools and records name, latency, success and a small
 output summary in the answer's `routing.tool_calls`.
 
@@ -176,13 +195,13 @@ output summary in the answer's `routing.tool_calls`.
 
 ### Knowledge-graph research agent (optional)
 
-Runs only when `LIGHTRAG_ENABLED=true`, the question is qualitative or ESG and
-no financial metric applies; financial and contradiction questions keep the
-deterministic numeric path.
+Runs only when `LIGHTRAG_ENABLED=true`, an index exists and the question is
+qualitative or ESG with no financial metric; financial and contradiction
+questions keep the deterministic numeric path.
 
-- Calls the typed `lightrag_query` tool (LightRAG `aquery_data`, retrieval only:
-  the tool never generates prose) and maps each `file_path` hit back to a
-  stored `(chunk, document, page)` through `source_map.json`.
+- Calls the typed `lightrag_query` tool (LightRAG retrieval only, typically
+  `aquery_data`: the tool never generates prose) and maps each `file_path` hit
+  back to a stored `(chunk, document, page)` through `source_map.json`.
 - Merges the passages into the same `EvidenceItem` store, deduplicated by chunk
   id and by document/page/excerpt, so verification and reporting treat them as
   ordinary evidence and they appear as page-level citations.
@@ -195,6 +214,32 @@ deterministic numeric path.
 - Entity and relation text is only passed through when no source was withheld;
   it is context, never a citation, and entity descriptions aggregate text across
   chunks so restricted documents must not share a workspace.
+
+**Index build and constraints.** The index is optional, file-backed and
+deliberately small:
+
+```bash
+python scripts/index_lightrag.py --company Sanofi --limit 50
+```
+
+- Only publicly readable chunks of `LIGHTRAG_COMPANIES` (default Sanofi) are
+  selected, capped by `LIGHTRAG_MAX_CHUNKS=250`. The demo indexes a focused
+  Sanofi subset, not the full ~65k stored chunks.
+- `LIGHTRAG_DIR` and `LIGHTRAG_WORKSPACE` place a `JsonKVStorage`,
+  `NanoVectorDBStorage` and `NetworkXStorage` workspace plus an atomically
+  written `source_map.json`. Generated index data is gitignored and never
+  committed.
+- One LightRAG document per chunk (`ids=[chunk_id]`); the `file_path` basename
+  carries document identity and `source_map.json` resolves both the full path
+  and the basename to `(chunk_id, document_id, page)`.
+- The file-backed storages are single-writer: build the index offline and
+  restart the API instead of writing the workspace while queries are served.
+- `LIGHTRAG_MODE` selects the LightRAG query mode (`hybrid` by default).
+- Cost is bounded by one extraction call per chunk; `--dry-run` reports the
+  estimate. DeepSeek reasoning models bill hidden reasoning output tokens that
+  do not appear in prompt/response text, so real spend can exceed the estimate.
+- `lightrag-hku==1.5.7` is pinned because it is the last release supporting
+  Python 3.10; the default test suite never imports it.
 
 ### Evidence verification agent
 
@@ -233,11 +278,22 @@ deterministic numeric path.
 - Four roles: equity analyst, ESG analyst, credit analyst, administrator.
 - Document-level `allowed_roles`; administrators bypass.
 - Permissions are enforced in SQL, in `retrieve_evidence`, in table extraction,
-  in page previews/downloads, and in the final answer's evidence set.
+  in page previews/downloads, in the optional LightRAG adapter/tool/node, and in
+  the final answer's evidence set.
 - The LLM receives only permitted passages.
 - Prompts explicitly treat document text as untrusted data to reduce prompt
   injection risk.
 - No external API keys are committed; `.env` is ignored.
+
+## Evaluation harness
+
+`eval/dataset.json` holds 32 questions across financial comparison, retrieval,
+qualitative, contradiction, missing evidence and permission categories. The
+runner executes them through the same service used by the API, scores retrieval
+and answer quality, and stores each run and its per-question results in
+PostgreSQL through `app/services/evaluation_service.py`. Metrics are produced
+only by an actual run (`scripts/run_evaluation.py`); no numbers are hardcoded
+in documentation.
 
 ## Resource design
 
@@ -256,3 +312,6 @@ The app is designed to run on a small workstation alongside other services.
   versions. Retrieval and arithmetic are deterministic.
 - The evaluation set is a demonstration benchmark over 36 public documents, not
   a statistically representative financial QA benchmark.
+- The LightRAG layer is optional and deliberately bounded: a focused Sanofi
+  workspace, not a full-corpus graph. It shares the LLM budget with answer
+  generation and must be indexed offline (single writer).
