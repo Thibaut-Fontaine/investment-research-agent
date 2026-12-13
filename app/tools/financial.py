@@ -196,8 +196,13 @@ def extract_row_values(text: str, *, is_scope: bool = False) -> list[float]:
 
     Layout extraction sometimes merges the year columns into the label cell
     ("Total net sales 43,070 42,997 +0.2% +5.3%"). This helper keeps candidate
-    values, drops percentages and reporting years, and ignores the 1/2/3 in
-    "Scope 1 and 2".
+    amounts, drops percentages and reporting years, and discards small integer
+    tokens: footnote references ("43,070 1", "43,070(1)") and the 1/2/3 of
+    "Scope 1 and 2" are markers, never reported amounts in these tables.
+
+    ``is_scope`` is kept for callers that know the row lists scopes; the
+    small-integer guard now always applies, so the flag no longer changes the
+    result.
     """
     values: list[float] = []
     for match in _ROW_VALUE_RE.finditer(text):
@@ -206,7 +211,10 @@ def extract_row_values(text: str, *, is_scope: bool = False) -> list[float]:
             continue
         if 2015 <= abs(value) <= 2030 and float(value).is_integer():
             continue
-        if is_scope and abs(value) < 10:
+        if float(value).is_integer() and 0 < abs(value) < 10:
+            # A bare non-zero integer below ten is a footnote marker or a
+            # scope label, not an amount: "43,070 1", "43,070(1)",
+            # "Scope 1 and 2". Zero stays: ESG rows legitimately report 0.
             continue
         values.append(value)
     return values
@@ -714,13 +722,14 @@ def candidates_from_table(
                     # columns ("30,688 7,229 5,080 — 42,997"): the first
                     # number is a business unit, never the consolidated total.
                     # Skip such a row instead of guessing which number is the
-                    # group figure. A cell that lists one figure per numbered
-                    # line in its own label ("1. Purchased goods ... 15.
-                    # Investment") is not a merged header: the first figure
-                    # belongs to the first label line, as before.
+                    # group figure. A numbered label line ("1. Purchased goods
+                    # and services", even a single one) is not a merged header:
+                    # its figures belong to label lines, so keep the leading
+                    # value. Footnote markers are already stripped above.
                     values = extract_row_values(raw_value)
+                    numbered_lines = len(re.findall(r"\b\d{1,2}\.\s", label))
                     if len({round(v, 4) for v in values}) > 1 and (
-                        segment_table or len(re.findall(r"\b\d{1,2}\.\s", label)) < 2
+                        segment_table or numbered_lines < 1
                     ):
                         ambiguous_cell = True
                         break
