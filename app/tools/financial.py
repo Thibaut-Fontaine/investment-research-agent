@@ -533,14 +533,35 @@ def _label_column(cells: list[str], aliases: list[str]) -> tuple[int, list[str]]
 #: Words that identify a table header/row as a geographic or business
 #: segment. A merged segment table (Sanofi FY2022 20-F p.281) hides its column
 #: labels in the header row, so the value's own column header is just "2022".
+_SEGMENT_TERM = (
+    r"(?:europe|france|united\s+states|u\.s\.|north\s+america|latin\s+america|"
+    r"other\s+countries|rest\s+of\s+the\s+world|americas|asia|africa|middle\s+east|"
+    r"china|japan|emea|region|regional|segment|division|business\s+unit|"
+    r"by\s+product|by\s+geography|consumer(?:\s+healthcare)?|pharmaceuticals?|"
+    r"vaccines?|biopharma|specialty\s+care|general\s+medicines|healthcare|generics|"
+    r"animal\s+health)"
+)
+
+#: A row label only names a segment when it separates the segment from the
+#: metric ("Net sales - Europe", "(Europe)", "Net sales: Europe"). A bare
+#: "Consumer Products" or "North America" row can be a consolidated line for a
+#: company whose reporting is organised that way (L'Or\u00e9al, Schneider), so it
+#: must never be silenced. Header cells may name a segment directly: a value
+#: column headed "Europe" *is* the segment.
 SEGMENT_LABEL_RE = re.compile(
-    r"\b(?:europe|france|united\s+states|u\.s\.|north\s+america|other\s+countries|"
-    r"americas|asia|africa|middle\s+east|china|japan|emea|region|regional|segment|"
-    r"division|business\s+unit|by\s+product|by\s+geography|consumer(?:\s+healthcare)?|"
-    r"pharmaceuticals?|vaccines?|biopharma|specialty\s+care|general\s+medicines|"
-    r"healthcare|generics|animal\s+health)\b",
+    rf"(?:^|[\s\-–—:|(]){_SEGMENT_TERM}\s*\)"
+    r"|[-–—:|]\s*"
+    rf"{_SEGMENT_TERM}\b",
     re.IGNORECASE,
 )
+
+#: An explicit hierarchy word is unambiguous even without a separator
+#: ("Pharmaceuticals segment", "Consumer Healthcare division").
+_EXPLICIT_SEGMENT_WORD_RE = re.compile(
+    r"\b(?:segments?|divisions?|business\s+units?)\b", re.IGNORECASE
+)
+
+_BARE_SEGMENT_TERM_RE = re.compile(rf"\b{_SEGMENT_TERM}\b", re.IGNORECASE)
 
 
 #: A row that labels the group total inside a segment table ("Total net
@@ -551,9 +572,33 @@ _GROUP_TOTAL_RE = re.compile(
 )
 
 
-def is_segment_label(text: str | None) -> bool:
-    """Does this header/row label name a region or business segment?"""
-    return bool(SEGMENT_LABEL_RE.search(text or ""))
+def is_segment_label(text: str | None, *, header: bool = False) -> bool:
+    """Does this header/row label name a region or business segment?
+
+    Row labels need a separator or an explicit hierarchy word, and a
+    group-total row ("Total net sales") is never a slice. ``header=True``
+    accepts a bare segment name because a value column headed "Europe" is the
+    segment itself.
+    """
+    value = str(text or "")
+    if not value.strip():
+        return False
+    if _GROUP_TOTAL_RE.search(value):
+        # "Total net sales", "Sanofi group": a group-total row is not a slice.
+        return False
+    if _EXPLICIT_SEGMENT_WORD_RE.search(value):
+        return True
+    if SEGMENT_LABEL_RE.search(value):
+        return True
+    return header and bool(_BARE_SEGMENT_TERM_RE.search(value))
+
+
+def _segment_terms(text: str | None) -> set[str]:
+    """Every segment word in ``text``, used to recognise a multi-label header."""
+    return {
+        match.group(0).lower()
+        for match in _BARE_SEGMENT_TERM_RE.finditer(str(text or ""))
+    }
 
 
 def _segment_table(header: list[str], rows: list[Any]) -> bool:
@@ -561,20 +606,18 @@ def _segment_table(header: list[str], rows: list[Any]) -> bool:
 
     The header alone is enough when it names a region. The first row is treated
     as a merged header only when it names at least two segments: a single
-    segment word can be a legitimate data row ("Consumer Healthcare"), two
+    segment word can be a legitimate data row ("Consumer Products"), two
     side-by-side labels are a header.
     """
-    if any(is_segment_label(cell) for cell in header):
+    if any(is_segment_label(cell, header=True) for cell in header):
         return True
     if not rows:
         return False
     first = rows[0]
     cells = list(first) if isinstance(first, (list, tuple)) else [first]
-    matched = {
-        match.group(0).lower()
-        for cell in cells
-        for match in SEGMENT_LABEL_RE.finditer(str(cell or ""))
-    }
+    matched: set[str] = set()
+    for cell in cells:
+        matched |= _segment_terms(cell)
     return len(matched) >= 2
 
 
@@ -803,7 +846,9 @@ def candidates_from_table(
             )
     for candidate in output:
         label = _normalized_label(candidate.row_label)
-        if is_segment_label(label) or is_segment_label(candidate.column_header):
+        if is_segment_label(label) or is_segment_label(
+            candidate.column_header, header=True
+        ):
             candidate.scope = "segment"
         elif segment_table and not _GROUP_TOTAL_RE.search(label):
             # In a segment breakdown an unlabelled row ("Net sales" over
