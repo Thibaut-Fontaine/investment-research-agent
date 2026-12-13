@@ -148,6 +148,43 @@ def test_total_row_inside_a_segment_table_stays_consolidated():
     assert all(candidate.scope is None for candidate in total)
 
 
+def test_esg_row_listing_line_items_keeps_its_leading_total():
+    """Sanofi 2024 Sustainability p.38: one cell, one figure per listed item."""
+    found = candidates_from_table(
+        ["", "2024", "2019 % 2023 2022 (baseline)"],
+        [
+            [
+                "Total Gross indirect (Scope 3 GHG emissions - tCOe) 2 "
+                "1. Purchased goods and services 2. Capital goods "
+                "15. Investment",
+                "3,822,627 2,656,331 181,848 27,511",
+                "",
+            ]
+        ],
+        aliases=["scope 3", "scope3 emissions"],
+        periods=[2024],
+    )
+    assert 3822627 in {round(candidate.value) for candidate in found}
+
+
+def test_ambiguous_merged_cell_outside_a_segment_table_is_skipped():
+    """Sanofi 2024 Sustainability p.41: three line items in one flat cell."""
+    found = candidates_from_table(
+        ["Biogenic emissions (carbon only)", "2024"],
+        [
+            [
+                "Biogenic carbon emissions \u2013 Scope 1 (tCO) 2 "
+                "Biogenic carbon emissions \u2013 Scope 2 (tCO) 2 "
+                "Biogenic carbon emissions in the value chain \u2013 Scope 3 (tCO) 2",
+                "53,092 0 0",
+            ]
+        ],
+        aliases=["scope 3", "scope 1"],
+        periods=[2024],
+    )
+    assert found == []
+
+
 # ---------------------------------------------------------------------------
 # 2. A segment/slice candidate never pairs into a contradiction
 # ---------------------------------------------------------------------------

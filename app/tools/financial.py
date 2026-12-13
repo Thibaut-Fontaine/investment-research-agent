@@ -535,6 +535,14 @@ SEGMENT_LABEL_RE = re.compile(
 )
 
 
+#: A row that labels the group total inside a segment table ("Total net
+#: sales", "Group", "Consolidated") is not a slice and must stay eligible as
+#: the consolidated figure.
+_GROUP_TOTAL_RE = re.compile(
+    r"\b(?:total|group|consolidated|sanofi)\b", re.IGNORECASE
+)
+
+
 def is_segment_label(text: str | None) -> bool:
     """Does this header/row label name a region or business segment?"""
     return bool(SEGMENT_LABEL_RE.search(text or ""))
@@ -669,6 +677,7 @@ def candidates_from_table(
         label = cells[label_idx]
         label_clean = _normalized_label(label)
         produced = False
+        ambiguous_cell = False
         if label_idx in year_columns:
             transposed = _transposed_candidates(
                 cells,
@@ -705,9 +714,16 @@ def candidates_from_table(
                     # columns ("30,688 7,229 5,080 — 42,997"): the first
                     # number is a business unit, never the consolidated total.
                     # Skip such a row instead of guessing which number is the
-                    # group figure.
-                    if len({round(v, 4) for v in extract_row_values(raw_value)}) > 1:
-                        continue
+                    # group figure. A cell that lists one figure per numbered
+                    # line in its own label ("1. Purchased goods ... 15.
+                    # Investment") is not a merged header: the first figure
+                    # belongs to the first label line, as before.
+                    values = extract_row_values(raw_value)
+                    if len({round(v, 4) for v in values}) > 1 and (
+                        segment_table or len(re.findall(r"\b\d{1,2}\.\s", label)) < 2
+                    ):
+                        ambiguous_cell = True
+                        break
                     value = parse_cell_number(raw_value)
                     if value is None:
                         continue
@@ -742,6 +758,10 @@ def candidates_from_table(
                         )
                     )
                     produced = True
+        if ambiguous_cell:
+            # Never fall back to reading the row label's numbers: the cell's
+            # figures cannot be mapped to a column or a label line.
+            continue
         if produced or not year_columns:
             continue
         if label_idx != 0:
@@ -773,11 +793,13 @@ def candidates_from_table(
                 )
             )
     for candidate in output:
-        if (
-            segment_table
-            or is_segment_label(candidate.row_label)
-            or is_segment_label(candidate.column_header)
-        ):
+        label = _normalized_label(candidate.row_label)
+        if is_segment_label(label) or is_segment_label(candidate.column_header):
+            candidate.scope = "segment"
+        elif segment_table and not _GROUP_TOTAL_RE.search(label):
+            # In a segment breakdown an unlabelled row ("Net sales" over
+            # "Pharmaceuticals Vaccines ...") is a slice; a row that names the
+            # group total ("Total net sales") is not.
             candidate.scope = "segment"
     if metric:
         # A label such as "Employee-related liabilities" plus a flattened value
