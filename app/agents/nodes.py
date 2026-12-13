@@ -538,6 +538,46 @@ def asks_segments(question: str) -> bool:
     )
 
 
+#: Region/country names a question can single out, longest-first so that
+#: "North America" is not also read as "Americas". The label side reuses these
+#: patterns: a row labelled "United States" is the slice a question names.
+_REGION_TERMS: tuple[tuple[str, str], ...] = (
+    ("united states", r"united\s+states|(?<![a-z])u\.s\.?(?![a-z])|\busa\b"),
+    ("north america", r"north\s+america"),
+    ("latin america", r"latin\s+america|south\s+america"),
+    ("rest of the world", r"rest\s+of\s+the\s+world|other\s+countries"),
+    ("middle east", r"middle\s+east"),
+    ("united kingdom", r"united\s+kingdom|(?<![a-z])uk(?![a-z])"),
+    ("americas", r"americas?"),
+    ("europe", r"europe(?:an)?"),
+    ("france", r"france"),
+    ("germany", r"germany"),
+    ("china", r"china"),
+    ("japan", r"japan"),
+    ("asia", r"asia(?:n)?"),
+    ("africa", r"africa"),
+    ("emea", r"emea"),
+    ("india", r"india"),
+    ("brazil", r"brazil"),
+)
+
+
+def named_regions(text: str | None) -> set[str]:
+    """Region/country names mentioned in a question or a row label."""
+    value = text or ""
+    found: list[tuple[int, int, str]] = []
+    for name, pattern in _REGION_TERMS:
+        match = re.search(pattern, value, re.IGNORECASE)
+        if match is None:
+            continue
+        if any(match.start() < end and start < match.end() for start, end, _ in found):
+            # "North America" already claimed the span; do not also read
+            # "Americas" out of it.
+            continue
+        found.append((match.start(), match.end(), name))
+    return {name for _, _, name in found}
+
+
 def _select_series(
     candidates: list[FactCandidate],
     periods: list[int],
@@ -576,6 +616,30 @@ def _select_series(
         return {}
     ordered = [p for p in ordered if p in groups]
     query_tokens = _selector_tokens(metric_query)
+
+    # A question that names a region or country must be answered from that
+    # slice, never from the group total. "Net sales in the United States"
+    # otherwise ties on row-label overlap with "Net sales" and can resolve to
+    # the consolidated figure.
+    requested_regions = named_regions(metric_query) if allow_segments else set()
+    if requested_regions:
+        groups = {
+            period: [
+                candidate
+                for candidate in group
+                if named_regions(
+                    f"{candidate.row_label or ''} {candidate.column_header or ''}"
+                )
+                & requested_regions
+            ]
+            for period, group in groups.items()
+        }
+        groups = {period: group for period, group in groups.items() if group}
+        if not groups:
+            # No regional slice was found: return nothing rather than the group
+            # figure the question did not ask for.
+            return {}
+        ordered = [p for p in ordered if p in groups]
 
     def best(group: list[FactCandidate], period: int) -> FactCandidate:
         return min(group, key=_candidate_rank(query_tokens, metric, period))
