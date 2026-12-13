@@ -43,6 +43,7 @@ from app.tools.financial import (
     calculate_variance,
     candidates_from_table,
     extract_numbers,
+    is_segment_label,
     metric_aliases,
     metric_label,
     normalize_metric,
@@ -108,12 +109,6 @@ _DISCONTINUED_SCOPE_RE = re.compile(
     r"discontinued\s+operation|ifrs\s*5|held\s+for\s+sale|\bopella\b", re.IGNORECASE
 )
 _CONTINUING_SCOPE_RE = re.compile(r"continuing\s+operation", re.IGNORECASE)
-_SEGMENT_HEADER_RE = re.compile(
-    r"\b(?:europe|france|united\s+states|u\.s\.|other\s+countries|americas|asia|"
-    r"africa|middle\s+east|region|regional|segment|division|business\s+unit|"
-    r"by\s+product|by\s+geography)\b",
-    re.IGNORECASE,
-)
 
 
 def _table_scope(rows: list[Any] | None, caption: str | None = None) -> str | None:
@@ -470,15 +465,17 @@ class ToolRunner:
                 if not plausible_value(metric, candidate.value, candidate.unit, candidate.currency):
                     continue
                 candidate_scope = table_scope
-                if (
-                    scope_sensitive
-                    and candidate_scope is None
-                    and _SEGMENT_HEADER_RE.search(candidate.column_header or "")
-                ):
-                    # A "Total net sales" row under a Europe / United States /
-                    # Other countries header is a slice of the group total, not
-                    # the consolidated figure.
-                    candidate_scope = "segment"
+                if scope_sensitive and candidate_scope is None:
+                    # The parser tags merged segment tables and segment rows
+                    # ("Net sales - Europe"). A segment label in the value
+                    # column or the row label means the figure is a slice of
+                    # the group total, not the consolidated figure.
+                    candidate_scope = candidate.scope or (
+                        "segment"
+                        if is_segment_label(candidate.column_header)
+                        or is_segment_label(candidate.row_label)
+                        else None
+                    )
                 if candidate_scope == "segment" and not payload.include_segments:
                     continue
                 if candidate.value is None:
