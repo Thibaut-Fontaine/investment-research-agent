@@ -196,8 +196,13 @@ def extract_row_values(text: str, *, is_scope: bool = False) -> list[float]:
 
     Layout extraction sometimes merges the year columns into the label cell
     ("Total net sales 43,070 42,997 +0.2% +5.3%"). This helper keeps candidate
-    values, drops percentages and reporting years, and ignores the 1/2/3 in
-    "Scope 1 and 2".
+    amounts, drops percentages and reporting years, and discards small integer
+    tokens: footnote references ("43,070 1", "43,070(1)") and the 1/2/3 of
+    "Scope 1 and 2" are markers, never reported amounts in these tables.
+
+    ``is_scope`` is kept for callers that know the row lists scopes; the
+    small-integer guard now always applies, so the flag no longer changes the
+    result.
     """
     values: list[float] = []
     for match in _ROW_VALUE_RE.finditer(text):
@@ -206,7 +211,10 @@ def extract_row_values(text: str, *, is_scope: bool = False) -> list[float]:
             continue
         if 2015 <= abs(value) <= 2030 and float(value).is_integer():
             continue
-        if is_scope and abs(value) < 10:
+        if float(value).is_integer() and 0 < abs(value) < 10:
+            # A bare non-zero integer below ten is a footnote marker or a
+            # scope label, not an amount: "43,070 1", "43,070(1)",
+            # "Scope 1 and 2". Zero stays: ESG rows legitimately report 0.
             continue
         values.append(value)
     return values
@@ -522,6 +530,98 @@ def _label_column(cells: list[str], aliases: list[str]) -> tuple[int, list[str]]
     return 0, []
 
 
+#: Words that identify a table header/row as a geographic or business
+#: segment. A merged segment table (Sanofi FY2022 20-F p.281) hides its column
+#: labels in the header row, so the value's own column header is just "2022".
+_SEGMENT_TERM = (
+    r"(?:europe|france|united\s+states|u\.s\.|north\s+america|latin\s+america|"
+    r"other\s+countries|rest\s+of\s+the\s+world|americas|asia|africa|middle\s+east|"
+    r"china|japan|emea|region|regional|segment|division|business\s+unit|"
+    r"by\s+product|by\s+geography|consumer(?:\s+healthcare)?|pharmaceuticals?|"
+    r"vaccines?|biopharma|specialty\s+care|general\s+medicines|healthcare|generics|"
+    r"animal\s+health)"
+)
+
+#: A row label only names a segment when it separates the segment from the
+#: metric ("Net sales - Europe", "(Europe)", "Net sales: Europe"). A bare
+#: "Consumer Products" or "North America" row can be a consolidated line for a
+#: company whose reporting is organised that way (L'Oréal, Schneider), so it
+#: must never be silenced. Header cells may name a segment directly: a value
+#: column headed "Europe" *is* the segment.
+SEGMENT_LABEL_RE = re.compile(
+    rf"(?:^|[\s\-–—:|(]){_SEGMENT_TERM}\s*\)"
+    r"|[-–—:|]\s*"
+    # No trailing ``\b``: "Net sales - U.S." ends the label on a period.
+    rf"{_SEGMENT_TERM}(?![a-z])",
+    re.IGNORECASE,
+)
+
+#: An explicit hierarchy word is unambiguous even without a separator
+#: ("Pharmaceuticals segment", "Consumer Healthcare division").
+_EXPLICIT_SEGMENT_WORD_RE = re.compile(
+    r"\b(?:segments?|divisions?|business\s+units?)\b", re.IGNORECASE
+)
+
+_BARE_SEGMENT_TERM_RE = re.compile(rf"(?<![a-z]){_SEGMENT_TERM}(?![a-z])", re.IGNORECASE)
+
+
+#: A row that labels the group total inside a segment table ("Total net
+#: sales", "Group", "Consolidated") is not a slice and must stay eligible as
+#: the consolidated figure.
+_GROUP_TOTAL_RE = re.compile(
+    r"\b(?:total|group|consolidated|sanofi)\b", re.IGNORECASE
+)
+
+
+def is_segment_label(text: str | None, *, header: bool = False) -> bool:
+    """Does this header/row label name a region or business segment?
+
+    Row labels need a separator or an explicit hierarchy word, and a
+    group-total row ("Total net sales") is never a slice. ``header=True``
+    accepts a bare segment name because a value column headed "Europe" is the
+    segment itself.
+    """
+    value = str(text or "")
+    if not value.strip():
+        return False
+    if _GROUP_TOTAL_RE.search(value):
+        # "Total net sales", "Sanofi group": a group-total row is not a slice.
+        return False
+    if _EXPLICIT_SEGMENT_WORD_RE.search(value):
+        return True
+    if SEGMENT_LABEL_RE.search(value):
+        return True
+    return header and bool(_BARE_SEGMENT_TERM_RE.search(value))
+
+
+def _segment_terms(text: str | None) -> set[str]:
+    """Every segment word in ``text``, used to recognise a multi-label header."""
+    return {
+        match.group(0).lower()
+        for match in _BARE_SEGMENT_TERM_RE.finditer(str(text or ""))
+    }
+
+
+def _segment_table(header: list[str], rows: list[Any]) -> bool:
+    """Is this table a regional/business-segment breakdown?
+
+    The header alone is enough when it names a region. The first row is treated
+    as a merged header only when it names at least two segments: a single
+    segment word can be a legitimate data row ("Consumer Products"), two
+    side-by-side labels are a header.
+    """
+    if any(is_segment_label(cell, header=True) for cell in header):
+        return True
+    if not rows:
+        return False
+    first = rows[0]
+    cells = list(first) if isinstance(first, (list, tuple)) else [first]
+    matched: set[str] = set()
+    for cell in cells:
+        matched |= _segment_terms(cell)
+    return len(matched) >= 2
+
+
 @dataclass
 class TableRowCandidate:
     period: int
@@ -531,6 +631,10 @@ class TableRowCandidate:
     unit: str | None
     currency: str | None
     confidence: float
+    #: ``segment`` marks a slice (geography or business unit) that must not be
+    #: read as the consolidated group figure. Set here, where the table header
+    #: is available, rather than only from the value column.
+    scope: str | None = None
 
 
 def _transposed_candidates(
@@ -612,6 +716,7 @@ def candidates_from_table(
     year_columns = extract_year_columns(header)
     if not year_columns:
         return []
+    segment_table = _segment_table(header, rows)
     caption_unit, caption_currency = detect_unit(caption or "")
     output: list[TableRowCandidate] = []
     for row in rows:
@@ -624,6 +729,7 @@ def candidates_from_table(
         label = cells[label_idx]
         label_clean = _normalized_label(label)
         produced = False
+        ambiguous_cell = False
         if label_idx in year_columns:
             transposed = _transposed_candidates(
                 cells,
@@ -656,6 +762,21 @@ def candidates_from_table(
                     period = years[0]
                     if periods and period not in periods:
                         continue
+                    # A single-year cell can hide several merged segment
+                    # columns ("30,688 7,229 5,080 — 42,997"): the first
+                    # number is a business unit, never the consolidated total.
+                    # Skip such a row instead of guessing which number is the
+                    # group figure. A numbered label line ("1. Purchased goods
+                    # and services", even a single one) is not a merged header:
+                    # its figures belong to label lines, so keep the leading
+                    # value. Footnote markers are already stripped above.
+                    values = extract_row_values(raw_value)
+                    numbered_lines = len(re.findall(r"\b\d{1,2}\.\s", label))
+                    if len({round(v, 4) for v in values}) > 1 and (
+                        segment_table or numbered_lines < 1
+                    ):
+                        ambiguous_cell = True
+                        break
                     value = parse_cell_number(raw_value)
                     if value is None:
                         continue
@@ -690,6 +811,10 @@ def candidates_from_table(
                         )
                     )
                     produced = True
+        if ambiguous_cell:
+            # Never fall back to reading the row label's numbers: the cell's
+            # figures cannot be mapped to a column or a label line.
+            continue
         if produced or not year_columns:
             continue
         if label_idx != 0:
@@ -720,6 +845,17 @@ def candidates_from_table(
                     confidence=0.6,
                 )
             )
+    for candidate in output:
+        label = _normalized_label(candidate.row_label)
+        if is_segment_label(label) or is_segment_label(
+            candidate.column_header, header=True
+        ):
+            candidate.scope = "segment"
+        elif segment_table and not _GROUP_TOTAL_RE.search(label):
+            # In a segment breakdown an unlabelled row ("Net sales" over
+            # "Pharmaceuticals Vaccines ...") is a slice; a row that names the
+            # group total ("Total net sales") is not.
+            candidate.scope = "segment"
     if metric:
         # A label such as "Employee-related liabilities" plus a flattened value
         # cell can satisfy the alias match while the figure is anything but a

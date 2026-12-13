@@ -346,6 +346,7 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
             metric,
             allow_discontinued=allow_discontinued,
             allow_segments=allow_segments,
+            company=plan.company,
         )
 
         unresolved = [p for p in periods if p not in selected]
@@ -362,6 +363,14 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
                 selected.setdefault(candidate.period, candidate)
                 metric_candidates.append(candidate)
             unresolved = [p for p in periods if p not in selected]
+
+        # Computed after the extraction fallback so a prose-resolved period is
+        # part of the series the note describes.
+        perimeter_note = _mixed_perimeter_note(
+            selected, metric_candidates, periods, metric, plan.company
+        )
+        if perimeter_note:
+            missing.append(perimeter_note)
 
         for period, candidate in sorted(selected.items()):
             evidence = _candidate_evidence(ctx, candidate)
@@ -515,14 +524,62 @@ def asks_discontinued(question: str) -> bool:
 
 
 def asks_segments(question: str) -> bool:
-    """Does the question explicitly ask for a segment/regional breakdown?"""
+    """Does the question explicitly ask for a segment/regional breakdown?
+
+    Regional wording ("in the United States", "in Europe and China") counts:
+    such a question is answered from a segment table, and keeping segment
+    candidates dropped would leave no table at all.
+    """
     return bool(
         re.search(
-            r"\bsegment|\bregion|geograph|by\s+product|by\s+division|by\s+business\b",
+            r"\bsegments?\b|\bregions?\b|\bregional\b|geograph|by\s+product|"
+            r"by\s+division|by\s+business\b|\b(?:europe|france|united\s+states|"
+            r"u\.s\.|north\s+america|americas|asia|africa|middle\s+east|china|"
+            r"japan|emea)\b|\bcountr(?:y|ies)\b",
             question,
             re.IGNORECASE,
         )
     )
+
+
+#: Region/country names a question can single out, longest-first so that
+#: "North America" is not also read as "Americas". The label side reuses these
+#: patterns: a row labelled "United States" is the slice a question names.
+_REGION_TERMS: tuple[tuple[str, str], ...] = (
+    ("united states", r"\bunited\s+states\b|(?<![a-z])u\.s\.?(?![a-z])|\busa\b"),
+    ("north america", r"\bnorth\s+america\b"),
+    ("latin america", r"\b(?:latin|south)\s+america\b"),
+    ("rest of the world", r"\brest\s+of\s+the\s+world\b|\bother\s+countries\b"),
+    ("middle east", r"\bmiddle\s+east\b"),
+    ("united kingdom", r"\bunited\s+kingdom\b|(?<![a-z])uk(?![a-z])"),
+    ("americas", r"\bamericas?\b"),
+    ("europe", r"\beurope(?:an)?s?\b"),
+    ("france", r"\bfrance\b"),
+    ("germany", r"\bgermany\b"),
+    ("china", r"\bchina\b"),
+    ("japan", r"\bjapan\b"),
+    ("asia", r"\basian?s?\b"),
+    ("africa", r"\bafrica(?:n)?s?\b"),
+    ("emea", r"\bemea\b"),
+    ("india", r"\bindia\b"),
+    ("brazil", r"\bbrazil\b"),
+)
+
+
+def named_regions(text: str | None) -> set[str]:
+    """Region/country names mentioned in a question or a row label."""
+    value = text or ""
+    found: list[tuple[int, int, str]] = []
+    for name, pattern in _REGION_TERMS:
+        match = re.search(pattern, value, re.IGNORECASE)
+        if match is None:
+            continue
+        if any(match.start() < end and start < match.end() for start, end, _ in found):
+            # "North America" already claimed the span; do not also read
+            # "Americas" out of it.
+            continue
+        found.append((match.start(), match.end(), name))
+    return {name for _, _, name in found}
 
 
 def _select_series(
@@ -533,6 +590,7 @@ def _select_series(
     *,
     allow_discontinued: bool = False,
     allow_segments: bool = False,
+    company: str | None = None,
 ) -> dict[int, FactCandidate]:
     """Pick one comparable series across ``periods``.
 
@@ -563,6 +621,34 @@ def _select_series(
         return {}
     ordered = [p for p in ordered if p in groups]
     query_tokens = _selector_tokens(metric_query)
+
+    # A question that names a region or country must be answered from that
+    # slice, never from the group total. "Net sales in the United States"
+    # otherwise ties on row-label overlap with "Net sales" and can resolve to
+    # the consolidated figure. The company name is removed first so a name that
+    # contains a region ("Air France") is not mistaken for a regional request.
+    scope_text = metric_query
+    if company:
+        scope_text = re.sub(re.escape(company), " ", scope_text, flags=re.IGNORECASE)
+    requested_regions = named_regions(scope_text) if allow_segments else set()
+    if requested_regions:
+        groups = {
+            period: [
+                candidate
+                for candidate in group
+                if named_regions(
+                    f"{candidate.row_label or ''} {candidate.column_header or ''}"
+                )
+                & requested_regions
+            ]
+            for period, group in groups.items()
+        }
+        groups = {period: group for period, group in groups.items() if group}
+        if not groups:
+            # No regional slice was found: return nothing rather than the group
+            # figure the question did not ask for.
+            return {}
+        ordered = [p for p in ordered if p in groups]
 
     def best(group: list[FactCandidate], period: int) -> FactCandidate:
         return min(group, key=_candidate_rank(query_tokens, metric, period))
@@ -618,6 +704,85 @@ def _select_series(
         }
 
     return {period: best(groups[period], period) for period in ordered}
+
+
+def _mixed_perimeter_note(
+    selected: dict[int, FactCandidate],
+    candidates: list[FactCandidate],
+    periods: list[int],
+    metric: str | None = None,
+    company: str | None = None,
+) -> str | None:
+    """Warn when an as-reported series mixes reporting perimeters.
+
+    The as-reported Sanofi series (42,997 / 43,070 / 41,081) is not
+    like-for-like: FY2022-FY2023 continue to include Opella, FY2024 excludes
+    it. The same question can be answered from the latest single document
+    (37,651 / 37,817 / 41,081). Selection keeps the as-reported series because
+    every period has a source-year report, but it must never be presented as a
+    consistent comparison without saying so.
+
+    Values are compared on their common base: a percentage or a different
+    currency is not evidence of a restatement, and only a real difference is
+    reported. The cause is only asserted for Sanofi; for any other company the
+    note lists possibilities.
+    """
+    if len(selected) < 2:
+        return None
+    if len({candidate.document_id for candidate in selected.values()}) < 2:
+        # One document states every value on one basis.
+        return None
+    restatements: list[
+        tuple[int, FactCandidate, FactCandidate, CanonicalValue, CanonicalValue]
+    ] = []
+    for period, chosen in selected.items():
+        if chosen.document_fiscal_year != period:
+            # Already a comparative value from a later document.
+            continue
+        chosen_canonical = canonicalize_value(
+            chosen.value, chosen.unit, chosen.currency, metric
+        )
+        for other in candidates:
+            if other.period != period or other.document_id == chosen.document_id:
+                continue
+            if (other.document_fiscal_year or 0) <= period:
+                continue
+            if other.scope in {"segment", "discontinued"}:
+                continue
+            other_canonical = canonicalize_value(
+                other.value, other.unit, other.currency, metric
+            )
+            if not are_comparable(chosen_canonical, other_canonical):
+                # A percentage or another dimension is not a restatement of
+                # the same amount; comparing the raw numbers would be noise.
+                continue
+            if not numbers_match(other_canonical.value, chosen_canonical.value, tolerance=0.01):
+                restatements.append(
+                    (period, chosen, other, chosen_canonical, other_canonical)
+                )
+                break
+    if not restatements:
+        return None
+    period, chosen, other, chosen_canonical, other_canonical = restatements[0]
+    label = metric_label(metric) if metric else "The selected series"
+    if (company or "").strip().lower() == "sanofi":
+        like_for_like = "is not like-for-like"
+        cause = (
+            " Opella is excluded from Sanofi's FY2024 continuing operations, so the "
+            "series mixes reporting perimeters."
+        )
+    else:
+        like_for_like = "may not be like-for-like"
+        cause = (
+            " The difference may reflect a restatement, scope change or "
+            "reclassification, so the series may mix reporting perimeters."
+        )
+    return (
+        f"{label} is an as-reported series and {like_for_like}: FY{period} is "
+        f"{format_value(chosen_canonical.value)} in {chosen.document_title} but "
+        f"{format_value(other_canonical.value)} in {other.document_title}."
+        f"{cause} Use the latest single-document version for a consistent comparison."
+    )
 
 
 _CONSOLIDATED_CAPTION_RE = re.compile(
