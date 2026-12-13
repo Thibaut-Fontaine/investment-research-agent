@@ -79,4 +79,4 @@ used for this project).
   (`fix/eval-remediation`, rebased onto `bb9874a`): lexical fallback ranked by
   term coverage, fiscal-year term normalization, unverified facts ignored,
   derived LLM claims flagged as calculations, citation quoting, scientific
-  notation parsing. 256 tests pass; financial subset 10/12.
+  notation parsing. 256 tests pass.
