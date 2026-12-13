@@ -40,9 +40,18 @@ real values.
    `python scripts/check_secrets.py` and
    `git log --all -S 'sk-' --oneline`.
 3. **Purge local scratch files.** Run
-   `python scripts/check_secrets.py --purge-logs` to delete flagged files
-   under `/tmp/opencode`. It never touches source worktrees and never prints
-   values.
+   `python scripts/check_secrets.py --purge-logs --dry-run` to list candidates,
+   then `python scripts/check_secrets.py --purge-logs --yes` to delete them.
+   The purge is limited on purpose:
+   - it only looks at the scan scope — git-tracked files plus the
+     `--logs-dir` tree (default `/tmp/opencode`). A key pasted into some other
+     scratch file, a shell history, or another directory is **not** found; look
+     for those by hand;
+   - it only deletes regular files whose extension is `.log`, `.jsonl` or
+     `.txt`;
+   - it never deletes anything inside the source tree, inside a git worktree,
+     or under a `.git` directory, and it never prints values;
+   - without `--yes` (or `--dry-run`) it deletes nothing and exits `2`.
 4. **Rotate first, then clean history.** Assume any printed key is
    compromised even if no committed copy is found. If a key reached a commit,
    rotate before rewriting history; history rewriting needs owner approval
@@ -57,7 +66,8 @@ real values.
 A local secret scan printed the real DeepSeek `LLM_API_KEY` once in agent
 tool output. It was **not committed and not pushed**; `git ls-files` and a
 pickaxe search over all commits found no key. A value-match sweep of
-`/tmp/opencode` found no persisted copy, so there was nothing to purge.
+`/tmp/opencode` (the scanner's only log scope) found no persisted copy, so
+there was nothing to purge there; other scratch locations were not searched.
 **Rotation is still required** and is an owner action: assume the value is
 compromised. This agent cannot rotate provider credentials.
 
@@ -81,9 +91,10 @@ If a leak is suspected but the platform shows only one key, create the
 replacement first, switch over, then revoke the old one. Never leave two
 active keys longer than the verification window.
 
-## Pre-commit and CI checklist
+## Pre-commit and manual checklist
 
-Run these before every commit and in CI:
+There is no CI workflow in this repository yet: these checks are a local
+pre-commit / manual checklist (optionally scripted as a git hook below).
 
 ```bash
 python scripts/check_secrets.py --skip-logs   # must exit 0
@@ -99,10 +110,29 @@ printf '#!/bin/sh\nexec python scripts/check_secrets.py --skip-logs\n' \
   > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 ```
 
-The scanner flags provider keys (`sk-…`), uppercase `*_API_KEY=` / `*_TOKEN=`
-assignments, private-key headers, and high-entropy tokens. It reports
-file/line only, never the value. It is a safety net, not a substitute for
-rotation or for reviewing diffs before staging.
+### What the scanner detects
+
+- Provider key formats: `sk-…` (OpenAI/DeepSeek/Anthropic style), GitHub
+  `ghp_/gho_/ghu_/ghs_/ghr_`, AWS `AKIA…`, Google `AIza…`, Slack `xox?-`,
+  Hugging Face `hf_…`.
+- JWTs and `-----BEGIN … PRIVATE KEY-----` headers.
+- Environment-style assignments (`api-key-assignment`). The name must end with
+  `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD` or `CREDENTIAL(S)`, in any case
+  and with any prefix (`FOO_KEY`, `db_password`). The operator may be `=`
+  (any case) or `:` (env/YAML style). The value must be at least **8**
+  characters (no upper bound) and contain no whitespace, quotes, `#`, `,`, `;`,
+  `)`, `]`, `}`, `{`, `[`, `(`, `$`.
+  Skipped on purpose: comparison operators (`==`, `!=`, `>=`, `<=`), values that
+  reference code (`settings.x`, `os.getenv(...)`, `hash_api_key(...)`),
+  `${VAR:-default}` interpolation, bare identifiers without digits
+  (`ira_api_key`, `admin-demo-key`), placeholders (`…example…`, `changeme`,
+  `<…>`, `${…`), and Python annotations (`table_key: tuple[int, int]`).
+  Known gap: an alpha-only value of 8–15 characters that looks like a name
+  (`correcthorse`) is not reported.
+- High-entropy tokens (32+ chars, entropy ≥ 4.2, near a key/token/secret word).
+
+It reports file/line only, never the value. It is a safety net, not a
+substitute for rotation or for reviewing diffs before staging.
 
 `python scripts/check_secrets.py --self-test` runs synthetic offline fixtures
 and is part of the targeted test suite.
