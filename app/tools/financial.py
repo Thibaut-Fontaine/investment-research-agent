@@ -522,6 +522,46 @@ def _label_column(cells: list[str], aliases: list[str]) -> tuple[int, list[str]]
     return 0, []
 
 
+#: Words that identify a table header/row as a geographic or business
+#: segment. A merged segment table (Sanofi FY2022 20-F p.281) hides its column
+#: labels in the header row, so the value's own column header is just "2022".
+SEGMENT_LABEL_RE = re.compile(
+    r"\b(?:europe|france|united\s+states|u\.s\.|north\s+america|other\s+countries|"
+    r"americas|asia|africa|middle\s+east|china|japan|emea|region|regional|segment|"
+    r"division|business\s+unit|by\s+product|by\s+geography|consumer(?:\s+healthcare)?|"
+    r"pharmaceuticals?|vaccines?|biopharma|specialty\s+care|general\s+medicines|"
+    r"healthcare|generics|animal\s+health)\b",
+    re.IGNORECASE,
+)
+
+
+def is_segment_label(text: str | None) -> bool:
+    """Does this header/row label name a region or business segment?"""
+    return bool(SEGMENT_LABEL_RE.search(text or ""))
+
+
+def _segment_table(header: list[str], rows: list[Any]) -> bool:
+    """Is this table a regional/business-segment breakdown?
+
+    The header alone is enough when it names a region. The first row is treated
+    as a merged header only when it names at least two segments: a single
+    segment word can be a legitimate data row ("Consumer Healthcare"), two
+    side-by-side labels are a header.
+    """
+    if any(is_segment_label(cell) for cell in header):
+        return True
+    if not rows:
+        return False
+    first = rows[0]
+    cells = list(first) if isinstance(first, (list, tuple)) else [first]
+    matched = {
+        match.group(0).lower()
+        for cell in cells
+        for match in SEGMENT_LABEL_RE.finditer(str(cell or ""))
+    }
+    return len(matched) >= 2
+
+
 @dataclass
 class TableRowCandidate:
     period: int
@@ -531,6 +571,10 @@ class TableRowCandidate:
     unit: str | None
     currency: str | None
     confidence: float
+    #: ``segment`` marks a slice (geography or business unit) that must not be
+    #: read as the consolidated group figure. Set here, where the table header
+    #: is available, rather than only from the value column.
+    scope: str | None = None
 
 
 def _transposed_candidates(
@@ -612,6 +656,7 @@ def candidates_from_table(
     year_columns = extract_year_columns(header)
     if not year_columns:
         return []
+    segment_table = _segment_table(header, rows)
     caption_unit, caption_currency = detect_unit(caption or "")
     output: list[TableRowCandidate] = []
     for row in rows:
@@ -655,6 +700,13 @@ def candidates_from_table(
                 if len(years) == 1:
                     period = years[0]
                     if periods and period not in periods:
+                        continue
+                    # A single-year cell can hide several merged segment
+                    # columns ("30,688 7,229 5,080 — 42,997"): the first
+                    # number is a business unit, never the consolidated total.
+                    # Skip such a row instead of guessing which number is the
+                    # group figure.
+                    if len({round(v, 4) for v in extract_row_values(raw_value)}) > 1:
                         continue
                     value = parse_cell_number(raw_value)
                     if value is None:
@@ -720,6 +772,13 @@ def candidates_from_table(
                     confidence=0.6,
                 )
             )
+    for candidate in output:
+        if (
+            segment_table
+            or is_segment_label(candidate.row_label)
+            or is_segment_label(candidate.column_header)
+        ):
+            candidate.scope = "segment"
     if metric:
         # A label such as "Employee-related liabilities" plus a flattened value
         # cell can satisfy the alias match while the figure is anything but a
