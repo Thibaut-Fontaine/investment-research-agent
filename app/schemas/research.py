@@ -143,6 +143,7 @@ class ComparePeriodsInput(BaseModel):
     periods: list[int] = Field(default_factory=list)
     limit: int = Field(default=60, ge=1, le=200)
     include_discontinued: bool = False
+    include_segments: bool = False
 
 
 class FactCandidate(BaseModel):
@@ -155,6 +156,7 @@ class FactCandidate(BaseModel):
     document_doc_type: DocumentType | None = None
     document_fiscal_year: int | None = None
     row_label: str | None = None
+    column_header: str | None = None
     page_number: int
     quote: str
     table_id: UUID | None = None

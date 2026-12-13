@@ -134,6 +134,24 @@ def test_series_never_selects_discontinued_operations():
     assert selected[2023].value == 43070
 
 
+def test_series_never_selects_segment_slices():
+    from app.agents.nodes import _select_series
+
+    candidates = _fin01_candidates() + [
+        _candidate(
+            10392,
+            2023,
+            2023,
+            DOC_2023,
+            "Sanofi 20-F 2023",
+            "Total net sales",
+            scope="segment",
+        )
+    ]
+    selected = _select_series(candidates, [2022, 2023, 2024], "Compare net sales", "revenue")
+    assert selected[2023].value == 43070
+
+
 def test_contradictions_ignore_discontinued_operations_rows():
     from app.agents.nodes import _detect_numeric_contradictions
 
@@ -425,6 +443,14 @@ def test_compare_excludes_discontinued_net_sales(db_session, users):
                     ["Net income from discontinued operations (Opella)", "64", "338", "401"],
                 ],
             ),
+            TableRecord(
+                document_id=document.id,
+                page_number=279,
+                table_index=0,
+                markdown="",
+                columns_json=["(€ million)", "United States 2023"],
+                rows_json=[["Total net sales", "10,392"]],
+            ),
         ]
     )
     db_session.commit()
@@ -434,14 +460,20 @@ def test_compare_excludes_discontinued_net_sales(db_session, users):
     )
     values = {round(c.value) for c in default.candidates}
     assert 4884 not in values
+    assert 10392 not in values
     assert 37817 in values
 
     explicit = runner.compare_financial_periods(
         ComparePeriodsInput(
-            metric="revenue", company="Sanofi", periods=[2023], include_discontinued=True
+            metric="revenue",
+            company="Sanofi",
+            periods=[2023],
+            include_discontinued=True,
+            include_segments=True,
         )
     )
     assert 4884 in {round(c.value) for c in explicit.candidates}
+    assert 10392 in {round(c.value) for c in explicit.candidates}
 
 
 @pytest.mark.integration

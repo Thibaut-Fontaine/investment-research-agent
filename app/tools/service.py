@@ -107,6 +107,12 @@ _DISCONTINUED_SCOPE_RE = re.compile(
     r"discontinued\s+operation|ifrs\s*5|held\s+for\s+sale|\bopella\b", re.IGNORECASE
 )
 _CONTINUING_SCOPE_RE = re.compile(r"continuing\s+operation", re.IGNORECASE)
+_SEGMENT_HEADER_RE = re.compile(
+    r"\b(?:europe|france|united\s+states|u\.s\.|other\s+countries|americas|asia|"
+    r"africa|middle\s+east|region|regional|segment|division|business\s+unit|"
+    r"by\s+product|by\s+geography)\b",
+    re.IGNORECASE,
+)
 
 
 def _table_scope(rows: list[Any] | None, caption: str | None = None) -> str | None:
@@ -459,6 +465,18 @@ class ToolRunner:
             for candidate in found:
                 if not _plausible_label(metric, candidate.row_label):
                     continue
+                candidate_scope = table_scope
+                if (
+                    scope_sensitive
+                    and candidate_scope is None
+                    and _SEGMENT_HEADER_RE.search(candidate.column_header or "")
+                ):
+                    # A "Total net sales" row under a Europe / United States /
+                    # Other countries header is a slice of the group total, not
+                    # the consolidated figure.
+                    candidate_scope = "segment"
+                if candidate_scope == "segment" and not payload.include_segments:
+                    continue
                 if candidate.value is None:
                     continue
                 if metric in {
@@ -495,6 +513,7 @@ class ToolRunner:
                         document_doc_type=document.doc_type,
                         document_fiscal_year=document.fiscal_year,
                         row_label=candidate.row_label,
+                        column_header=candidate.column_header,
                         page_number=table.page_number,
                         quote=quote,
                         table_id=table.id,
@@ -502,7 +521,7 @@ class ToolRunner:
                         source_kind="table",
                         confidence=candidate.confidence,
                         table_caption=table.caption,
-                        scope=table_scope,
+                        scope=candidate_scope,
                         verified=False,
                     )
                 )

@@ -328,12 +328,14 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
         periods = plan.periods[:5]
         selector_query = state.get("question", "")
         allow_discontinued = asks_discontinued(selector_query)
+        allow_segments = asks_segments(selector_query)
         comparison = ctx.tool.compare_financial_periods(
             ComparePeriodsInput(
                 metric=metric_input,
                 company=plan.company,
                 periods=periods,
                 include_discontinued=allow_discontinued,
+                include_segments=allow_segments,
             )
         )
         metric_candidates = comparison.candidates
@@ -343,6 +345,7 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
             selector_query,
             metric,
             allow_discontinued=allow_discontinued,
+            allow_segments=allow_segments,
         )
 
         unresolved = [p for p in periods if p not in selected]
@@ -511,6 +514,17 @@ def asks_discontinued(question: str) -> bool:
     )
 
 
+def asks_segments(question: str) -> bool:
+    """Does the question explicitly ask for a segment/regional breakdown?"""
+    return bool(
+        re.search(
+            r"\bsegment|\bregion|geograph|by\s+product|by\s+division|by\s+business\b",
+            question,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _select_series(
     candidates: list[FactCandidate],
     periods: list[int],
@@ -518,6 +532,7 @@ def _select_series(
     metric: str | None = None,
     *,
     allow_discontinued: bool = False,
+    allow_segments: bool = False,
 ) -> dict[int, FactCandidate]:
     """Pick one comparable series across ``periods``.
 
@@ -538,7 +553,9 @@ def _select_series(
         group = [
             c
             for c in candidates
-            if c.period == period and (allow_discontinued or not _is_discontinued(c))
+            if c.period == period
+            and (allow_discontinued or not _is_discontinued(c))
+            and (allow_segments or c.scope != "segment")
         ]
         if group:
             groups[period] = group
@@ -1200,10 +1217,11 @@ def _detect_numeric_contradictions(
     for metric, candidates in candidates_by_metric.items():
         groups: dict[tuple[int, str], list[FactCandidate]] = defaultdict(list)
         for candidate in candidates:
-            if _is_discontinued(candidate):
+            if _is_discontinued(candidate) or candidate.scope == "segment":
                 # A discontinued operation's slice (Opella FY2023 net sales
-                # 4,884) is not a competing estimate of the group figure; pairing
-                # it with 43,070 produced a bogus "contradiction".
+                # 4,884) or a geographic slice (10,392) is not a competing
+                # estimate of the group figure; pairing it with 43,070 produced
+                # a bogus "contradiction".
                 continue
             label = _normalize_label(candidate.row_label or candidate.quote)
             if not label:
