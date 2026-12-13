@@ -350,18 +350,57 @@ def evaluate_question(
     )
 
 
+def _title_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", text.lower())
+        if token not in {"the", "and", "of", "for", "a", "an"}
+    }
+
+
+def _match_restricted_document(
+    question: EvalQuestion, restricted: dict[str, Document]
+) -> Document | None:
+    """Find the restricted document a permission question targets.
+
+    Titles are not reproduced verbatim in the dataset ("BNP Paribas Universal
+    Registration Document 2024" vs "... and Annual Financial Report 2024"), and
+    some questions only name a company and fiscal year. Match on the normalized
+    substring first, then on full token containment, then on company + period.
+    """
+    title = (question.restricted_document_title or "").strip()
+    if title:
+        normalized = re.sub(r"\s+", " ", title.lower()).strip()
+        for candidate_title, candidate in restricted.items():
+            actual = re.sub(r"\s+", " ", candidate_title.lower()).strip()
+            if normalized in actual or actual in normalized:
+                return candidate
+        wanted = _title_tokens(title)
+        if wanted:
+            for candidate_title, candidate in restricted.items():
+                if wanted <= _title_tokens(candidate_title):
+                    return candidate
+    if question.company and question.periods:
+        periods = set(question.periods)
+        matches = [
+            document
+            for document in restricted.values()
+            if document.company.lower() == question.company.lower()
+            and document.fiscal_year in periods
+        ]
+        if matches:
+            return max(matches, key=lambda document: document.fiscal_year)
+    return None
+
+
 def _evaluate_permission(
     db: Session,
     question: EvalQuestion,
     user: User,
     restricted: dict[str, Document],
 ) -> tuple[bool, dict[str, Any]]:
-    title = question.restricted_document_title or ""
-    document = None
-    for candidate_title, candidate in restricted.items():
-        if title.lower() in candidate_title.lower():
-            document = candidate
-            break
+    title = question.restricted_document_title or question.company or ""
+    document = _match_restricted_document(question, restricted)
     if document is None:
         return False, {"error": f"restricted document not found: {title}"}
     tool = ToolRunner(db, user)

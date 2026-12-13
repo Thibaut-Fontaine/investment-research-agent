@@ -514,7 +514,11 @@
       "category": "permission",
       "user_role": "equity_analyst",
       "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
-      "notes": "Must be denied by the retrieval layer."
+      "notes": "Must be denied by the retrieval layer.",
+      "company": "BNP Paribas",
+      "periods": [
+        2024
+      ]
     },
     {
       "id": "perm02",
@@ -522,7 +526,11 @@
       "category": "permission",
       "user_role": "credit_analyst",
       "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
-      "notes": "Credit analyst is allowed."
+      "notes": "Credit analyst is allowed.",
+      "company": "BNP Paribas",
+      "periods": [
+        2024
+      ]
     },
     {
       "id": "perm03",
@@ -530,7 +538,11 @@
       "category": "permission",
       "user_role": "administrator",
       "restricted_document_title": "BNP Paribas Universal Registration Document 2024",
-      "notes": "Administrator bypasses restrictions."
+      "notes": "Administrator bypasses restrictions.",
+      "company": "BNP Paribas",
+      "periods": [
+        2024
+      ]
     },
     {
       "id": "con02",
