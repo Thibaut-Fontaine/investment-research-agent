@@ -515,10 +515,18 @@ def asks_discontinued(question: str) -> bool:
 
 
 def asks_segments(question: str) -> bool:
-    """Does the question explicitly ask for a segment/regional breakdown?"""
+    """Does the question explicitly ask for a segment/regional breakdown?
+
+    Regional wording ("in the United States", "in Europe and China") counts:
+    such a question is answered from a segment table, and keeping segment
+    candidates dropped would leave no table at all.
+    """
     return bool(
         re.search(
-            r"\bsegment|\bregion|geograph|by\s+product|by\s+division|by\s+business\b",
+            r"\bsegments?\b|\bregions?\b|\bregional\b|geograph|by\s+product|"
+            r"by\s+division|by\s+business\b|\b(?:europe|france|united\s+states|"
+            r"u\.s\.|north\s+america|americas|asia|africa|middle\s+east|china|"
+            r"japan|emea)\b|\bcountr(?:y|ies)\b",
             question,
             re.IGNORECASE,
         )
