@@ -22,12 +22,6 @@ from app.schemas.research import (
 
 logger = logging.getLogger(__name__)
 
-#: Below this many AND-matched rows the lexical branch falls back to OR.
-#: A question like "net sales in FY2024" has an ``fy2024`` lexeme the corpus
-#: never contains, so the strict conjunction returns nothing even though every
-#: significant term is present on the page.
-LEXICAL_MIN_ROWS = 5
-
 #: Lexical cost bound: each significant term adds a ``to_tsquery``/``to_tsvector``
 #: pair to the coverage pass, so only the first ten are scored.
 MAX_LEXICAL_TERMS = 10
