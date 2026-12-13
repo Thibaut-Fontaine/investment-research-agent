@@ -347,11 +347,6 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
             allow_discontinued=allow_discontinued,
             allow_segments=allow_segments,
         )
-        perimeter_note = _mixed_perimeter_note(
-            selected, metric_candidates, periods, metric, plan.company
-        )
-        if perimeter_note:
-            missing.append(perimeter_note)
 
         unresolved = [p for p in periods if p not in selected]
         if unresolved or plan.intent == "contradiction":
@@ -367,6 +362,14 @@ def financial_node(state: ResearchState, ctx: ResearchContext) -> dict[str, Any]
                 selected.setdefault(candidate.period, candidate)
                 metric_candidates.append(candidate)
             unresolved = [p for p in periods if p not in selected]
+
+        # Computed after the extraction fallback so a prose-resolved period is
+        # part of the series the note describes.
+        perimeter_note = _mixed_perimeter_note(
+            selected, metric_candidates, periods, metric, plan.company
+        )
+        if perimeter_note:
+            missing.append(perimeter_note)
 
         for period, candidate in sorted(selected.items()):
             evidence = _candidate_evidence(ctx, candidate)
@@ -712,17 +715,25 @@ def _mixed_perimeter_note(
     (37,651 / 37,817 / 41,081). Selection keeps the as-reported series because
     every period has a source-year report, but it must never be presented as a
     consistent comparison without saying so.
+
+    Values are compared on their common base: a percentage or a different
+    currency is not evidence of a restatement, and only a real difference is
+    reported. The cause is only asserted for Sanofi; for any other company the
+    note lists possibilities.
     """
     if len(selected) < 2:
         return None
     if len({candidate.document_id for candidate in selected.values()}) < 2:
         # One document states every value on one basis.
         return None
-    restatements: list[tuple[int, FactCandidate, FactCandidate]] = []
+    restatements: list[tuple[int, FactCandidate, FactCandidate, CanonicalValue, CanonicalValue]] = []
     for period, chosen in selected.items():
         if chosen.document_fiscal_year != period:
             # Already a comparative value from a later document.
             continue
+        chosen_canonical = canonicalize_value(
+            chosen.value, chosen.unit, chosen.currency, metric
+        )
         for other in candidates:
             if other.period != period or other.document_id == chosen.document_id:
                 continue
@@ -730,24 +741,38 @@ def _mixed_perimeter_note(
                 continue
             if other.scope in {"segment", "discontinued"}:
                 continue
-            if not numbers_match(other.value, chosen.value, tolerance=0.01):
-                restatements.append((period, chosen, other))
+            other_canonical = canonicalize_value(
+                other.value, other.unit, other.currency, metric
+            )
+            if not are_comparable(chosen_canonical, other_canonical):
+                # A percentage or another dimension is not a restatement of
+                # the same amount; comparing the raw numbers would be noise.
+                continue
+            if not numbers_match(other_canonical.value, chosen_canonical.value, tolerance=0.01):
+                restatements.append(
+                    (period, chosen, other, chosen_canonical, other_canonical)
+                )
                 break
     if not restatements:
         return None
-    period, chosen, other = restatements[0]
+    period, chosen, other, chosen_canonical, other_canonical = restatements[0]
     label = metric_label(metric) if metric else "The selected series"
-    cause = (
-        " Opella is excluded from Sanofi's FY2024 continuing operations, so the "
-        "series mixes reporting perimeters."
-        if (company or "").strip().lower() == "sanofi"
-        else " A later report restates prior periods after a scope change, so the "
-        "series mixes reporting perimeters."
-    )
+    if (company or "").strip().lower() == "sanofi":
+        like_for_like = "is not like-for-like"
+        cause = (
+            " Opella is excluded from Sanofi's FY2024 continuing operations, so the "
+            "series mixes reporting perimeters."
+        )
+    else:
+        like_for_like = "may not be like-for-like"
+        cause = (
+            " The difference may reflect a restatement, scope change or "
+            "reclassification, so the series may mix reporting perimeters."
+        )
     return (
-        f"{label} is an as-reported series and is not like-for-like: FY{period} is "
-        f"{format_value(chosen.value)} in {chosen.document_title} but "
-        f"{format_value(other.value)} in {other.document_title}."
+        f"{label} is an as-reported series and {like_for_like}: FY{period} is "
+        f"{format_value(chosen_canonical.value)} in {chosen.document_title} but "
+        f"{format_value(other_canonical.value)} in {other.document_title}."
         f"{cause} Use the latest single-document version for a consistent comparison."
     )
 
