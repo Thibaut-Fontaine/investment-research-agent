@@ -5,7 +5,7 @@ It is reproducible, stored in the database, and rendered as JSON + Markdown.
 
 ## Dataset
 
-`eval/dataset.json` contains 30+ questions with:
+`eval/dataset.json` contains 32 questions with:
 
 | Field | Meaning |
 |---|---|
@@ -44,6 +44,62 @@ Categories: `financial_comparison`, `retrieval`, `qualitative`,
 
 A question passes only when its applicable checks pass. Failure cases include
 the question, failing checks, the answer headline/summary and retrieval details.
+`pass_rate` is the strict benchmark metric: every applicable check must pass.
+
+## Final results
+
+Run `57fb6250`, 32 questions, `deepseek-flash`, commit `5922a37`, dataset hash
+`7f8476bedc3aa307…`, completed 2026-12-13.
+
+| Metric | Value |
+|---|---|
+| Questions / passed | 32 / 23 |
+| Pass rate | 0.7188 |
+| Recall@5 | 0.5392 |
+| Precision@5 | 0.1647 |
+| Answer accuracy | 0.8624 |
+| Faithfulness | 0.9914 |
+| Citation correctness | 0.9904 |
+| Unsupported claims | 0.0 |
+| Routing accuracy | 0.9655 |
+| Tool selection accuracy | 1.0 |
+| Missing-info handling | 1.0 |
+| Contradiction detection | 1.0 |
+| Permission enforcement | 1.0 |
+| Mean latency | 17,558.7 ms |
+
+### Failure breakdown
+
+| Question | Failing check | Notes |
+|---|---|---|
+| `fin06`, `fin07`, `fin08`, `fin09`, `fin12` | recall@5 = 0 | Correct, cited answers; the expected page never entered the top-5 passages |
+| `ret02` | recall@5 = 0 | Correct document identified; expected page not in top-5 |
+| `fin10` | numbers | Reports 89,824 (and 91,573 registered) against the expected ≈91,000 |
+| `qua09` | answer keywords | On-topic R&D answer missing the expected answer wording |
+| `ret03` | routing | Expected `qualitative`, routed to `esg`; the answer is unaffected |
+
+Six of the nine failures are retrieval-ranking only: the answer is right, the
+cited page is right, but the page is not in the top-5 cut that recall@5 scores.
+That keeps `recall_at_k` at 0.54 while answer accuracy stays at 0.86 and
+faithfulness at 0.99.
+
+### Caveats
+
+- **Precision@5 is structurally low.** Most questions expect one source page
+  against five retrieved passages, so the ceiling is roughly 0.2 per question.
+  Read recall before precision.
+- **Numeric expectations are coarse.** Rounded targets such as "≈91,000"
+  penalise answers that report the exact as-reported and registered counts.
+- **One known false contradiction.** A merged regional table produces a
+  spurious 30,688 report. The system surfaces contradictions for review; it does
+  not decide between them.
+- **Sanofi perimeter change.** FY2022–FY2023 are as reported, FY2024 excludes
+  Opella, so multi-year comparisons across that boundary are not like-for-like.
+- **LightRAG is validated, not benchmarked at scale.** The graph layer was
+  exercised on a 5-chunk validation index; no large index was built, so the
+  32-question benchmark runs on standard hybrid retrieval.
+- **No screenshots.** UI behaviour is described in [`DEMO.md`](DEMO.md), not
+  captured as images.
 
 ## Reproducibility
 

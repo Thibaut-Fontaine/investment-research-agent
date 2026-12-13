@@ -344,15 +344,48 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md).
 ### Evaluation snapshot
 
 <!-- EVAL_SNAPSHOT_START -->
-Metrics are **pending**: they must be generated locally on the demo corpus with
-the command above. No numbers are published until a run has actually been
-executed; open `reports/latest.md` for the result.
+Final run on the demo corpus with the real LLM (32 questions, run
+`57fb6250`, dataset hash `7f8476be…`, commit `5922a37`):
+
+| Metric | Value |
+|---|---|
+| Questions / passed | 32 / 23 |
+| Pass rate (strict) | 0.7188 |
+| Recall@5 / Precision@5 | 0.5392 / 0.1647 |
+| Answer accuracy | 0.8624 |
+| Faithfulness | 0.9914 |
+| Citation correctness | 0.9904 |
+| Unsupported claims | 0.0 |
+| Routing accuracy | 0.9655 |
+| Tool selection accuracy | 1.0 |
+| Missing-info handling | 1.0 |
+| Contradiction detection | 1.0 |
+| Permission enforcement | 1.0 |
+| Mean latency | 17,558.7 ms |
+
+`pass_rate` is the strict benchmark metric: a question passes only when every
+applicable check passes. Breakdown of the 9 failures:
+
+- **6 recall-only failures** (`fin06`, `fin07`, `fin08`, `fin09`, `fin12`,
+  `ret02`): recall@5 = 0 because the expected page was not in the top-5
+  passages; the answers themselves are correct and cited.
+- **`fin10` numeric mismatch**: the answer reports the as-reported headcount
+  (89,824, plus 91,573 on a registered-employee basis) instead of the
+  benchmark's rounded "≈91,000"; the figure is grounded, the expectation is
+  coarse.
+- **`qua09` qualitative content**: the answer is on topic (R&D ambition,
+  pipeline, 8,940 R&D staff) but lacks the expected answer keywords.
+- **`ret03` routing label**: expected `qualitative`, routed to `esg`; the
+  answer is unaffected.
+
+Precision@5 is structurally low: most questions expect a single page against
+`k = 5` retrieved passages.
 <!-- EVAL_SNAPSHOT_END -->
 
 ## Tests
 
-241 unit and integration tests run against PostgreSQL with hash embeddings and
-no LLM key; the opt-in LightRAG integration test is skipped by default.
+291 tests pass against PostgreSQL with hash embeddings and no LLM key; the
+opt-in LightRAG integration test is skipped by default.
 
 ```bash
 docker compose up -d db
@@ -423,6 +456,11 @@ docs/             architecture, evaluation, demo walkthrough
   retrieval and arithmetic remain deterministic.
 - The LightRAG index is optional, bounded to a few dozen Sanofi chunks and not
   committed; full-corpus graph indexing is out of scope for the demo.
+- Contradiction detection over-fires in at least one known case: a merged
+  regional table produces a false 30,688 report. Contradictions are surfaced for
+  review, not resolved automatically.
+- Sanofi FY2022–FY2023 figures are as reported, while FY2024 excludes Opella, so
+  year-over-year comparisons across that boundary are not like-for-like.
 - This is a demonstration benchmark over public documents, not a production
   data platform or investment advice.
 
