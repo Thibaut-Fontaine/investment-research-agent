@@ -250,9 +250,10 @@ def hybrid_search(
 
     candidate_limit = candidates or cfg.retrieval_candidates
     terms = normalize_query_terms(query)
-    # A fiscal-year token ("FY2024") is unfamiliar to the embedding model too;
-    # embed the normalized question so both branches see the same intent.
-    query_vector = get_embedder(cfg).embed_query(" ".join(terms) or query)
+    # The dense branch embeds the question as asked; stopword stripping and
+    # fiscal-year normalization are lexical concerns and must not reshape the
+    # embedding input (that changes semantic retrieval for every query).
+    query_vector = get_embedder(cfg).embed_query(query)
     dense_rows = db.execute(_dense_stmt(user, query_vector, filters).limit(candidate_limit)).all()
     # The dense ORDER BY carries the distance only (HNSW needs one key), so
     # exact ties come back in arbitrary order. Break them here, before RRF
