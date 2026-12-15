@@ -508,3 +508,27 @@ against the original filings before using them.
 
 MIT — see [LICENSE](LICENSE). Source documents remain the property of their
 respective companies.
+
+## Next steps and axes of improvement
+
+The phased roadmap lives in [NEXT_STEPS.md](NEXT_STEPS.md). It is sequential
+and evidence-driven; the quality targets there are hypotheses to validate on an
+independently verified holdout, and no new retrieval tech or infrastructure is
+adopted without a measured gain.
+
+- **Evaluation:** independent ground truth, dev/holdout splits across all 10
+  companies, claim-level metrics, coverage/false-abstention, cost and latency.
+- **Verification:** atomic claims, deterministic numeric checks bound to
+  metric/period/unit/perimeter, calibrated semantic verification, citation
+  support, auditable traces.
+- **Corpus-wide retrieval:** dense embeddings for all companies, hybrid and
+  cross-encoder reranking, metadata filters, financial normalization — only
+  after benchmarking recall, DB size, indexing cost and latency.
+- **Security/adversarial:** full RBAC matrix (documents, pages, tables, graph,
+  citations, search, history), prompt-injection/poisoning tests, rate limiting,
+  audit logging, removal of demo defaults.
+- **Ops/observability:** migrations, durable DB-backed jobs, structured logs,
+  health/readiness, model/cost/latency/verification logging, module refactors
+  behind regression tests.
+- **Deployment hardening:** strict CORS/upload limits, dev/prod compose,
+  secrets, TLS, backups and vulnerability scanning scoped to a real target.
